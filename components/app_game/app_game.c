@@ -153,9 +153,7 @@ struct app_game {
     int32_t crash_ms;
     float tilt_x, tilt_y;        /* Latest sample, g. */
     float tilt_zero_x;
-    float pad_x;
-    bool pad_a, pad_start;       /* Held in the last connected sample, for press edges. */
-    bool pad_linked;             /* The previous sample was connected. */
+    float pad_x;                 /* P1's stick while connected. */
 };
 
 static uint32_t rng_next(app_game_handle_t g)
@@ -366,7 +364,7 @@ static void steer_skier(app_game_handle_t g)
         }
     }
     const bool touching = steer >= 0;
-    const bool pad = w->pad_enabled && w->pad_status == APP_GAME_PAD_CONNECTED;
+    const bool pad = w->pad_enabled && w->slot[0] == APP_GAME_SLOT_CONNECTED;
     if (touching) {
         g->target_x = (float)g->touch[steer].x;
     }
@@ -856,11 +854,14 @@ void app_game_reset(app_game_handle_t game)
     app_game_world_t *w = &game->world;
     const uint32_t best = w->best;
     const bool tilt = w->tilt_enabled, pad = w->pad_enabled;
-    const app_game_pad_status_t pad_status = w->pad_status;
+    const app_game_radio_t radio = w->radio;
+    app_game_slot_status_t slot[APP_GAME_MAX_PADS];
+    memcpy(slot, w->slot, sizeof(slot));
     memset(w, 0, sizeof(*w));
     w->tilt_enabled = tilt;
     w->pad_enabled = pad;
-    w->pad_status = pad_status;
+    w->radio = radio;
+    memcpy(w->slot, slot, sizeof(slot));
     w->phase = APP_GAME_PHASE_MENU;
     w->best = best;
     w->scroll_speed = START_SCROLL;
@@ -1026,9 +1027,9 @@ void app_game_set_pad_enabled(app_game_handle_t game, bool enabled)
     }
     game->world.pad_enabled = enabled;
     if (!enabled) {
-        game->world.pad_status = APP_GAME_PAD_OFF;
+        game->world.radio = APP_GAME_RADIO_OFF;
+        memset(game->world.slot, 0, sizeof(game->world.slot));
         game->pad_x = 0.0f;
-        game->pad_a = game->pad_start = game->pad_linked = false;
     }
 }
 
@@ -1050,29 +1051,24 @@ static void pad_buttons(app_game_handle_t game, bool a_pressed, bool start_press
     }
 }
 
-void app_game_set_pad(app_game_handle_t game, const app_game_pad_t *pad)
+void app_game_set_inputs(app_game_handle_t game, const app_game_inputs_t *inputs)
 {
-    if (!game || !pad || !game->world.pad_enabled) {
+    if (!game || !inputs || !game->world.pad_enabled) {
         return;
     }
-    game->world.pad_status = pad->status;
-    const bool connected = pad->status == APP_GAME_PAD_CONNECTED;
-    game->pad_x = connected ? pad->x : 0.0f;
-    if (!connected) {
-        /* Keep the held state: a button still held when the link comes back
-         * is not a new press. */
-        game->pad_linked = false;
-        return;
+    app_game_world_t *w = &game->world;
+    w->radio = inputs->radio;
+    for (int i = 0; i < APP_GAME_MAX_PADS; ++i) {
+        w->slot[i] = inputs->pad[i].status;
     }
-    /* Press events from the receiver are authoritative (they also catch a press
-     * that came and went between two samples). A held-state edge only counts
-     * while the link is continuous. */
-    const bool a_edge = pad->a_pressed || (game->pad_linked && pad->a && !game->pad_a);
-    const bool start_edge = pad->start_pressed || (game->pad_linked && pad->start && !game->pad_start);
-    pad_buttons(game, a_edge, start_edge);
-    game->pad_a = pad->a;
-    game->pad_start = pad->start;
-    game->pad_linked = true;
+    /* P1 plays alone, as with a single joystick. The receiver reports each
+     * press once, also across a reconnect, so presses need no edge tracking. */
+    const app_game_pad_t *p1 = &inputs->pad[0];
+    const bool connected = p1->status == APP_GAME_SLOT_CONNECTED;
+    game->pad_x = connected ? p1->x : 0.0f;
+    if (connected) {
+        pad_buttons(game, p1->a_pressed, p1->start_pressed);
+    }
 }
 
 void app_game_update(app_game_handle_t game)
