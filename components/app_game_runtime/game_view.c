@@ -24,7 +24,11 @@ static const Color PINE        = {34, 110, 74, 255};
 static const Color PINE_DARK   = {22, 82, 56, 255};
 static const Color TRUNK       = {110, 74, 46, 255};
 static const Color FROST       = {250, 252, 255, 255};
-static const Color BUMP        = {196, 214, 236, 255};
+static const Color RAMP_TOP    = {214, 228, 246, 255};
+static const Color RAMP_SIDE   = {160, 186, 222, 255};
+static const Color RAMP_GROOVE = {188, 206, 232, 255};
+static const Color RAMP_EDGE   = {96, 126, 172, 255};
+static const Color RAMP_MARK   = {255, 128, 32, 255};
 static const Color FLAG_RED    = {226, 58, 64, 255};
 static const Color FLAG_BLUE   = {40, 96, 214, 255};
 static const Color POLE        = {60, 60, 72, 255};
@@ -90,6 +94,29 @@ static void draw_flag(float x, float y, Color color, bool facing_right)
     tri((Vector2){x, y - 26}, (Vector2){x, y - 15}, (Vector2){x + 13.0f * dir, y - 22}, color);
 }
 
+/* A wedge of packed snow seen from above: narrow where it starts, wide at the
+ * lip (the anchor), a shaded right flank, groomed grooves and a drop shadow
+ * under the lip. */
+static void draw_ramp(float x, float y)
+{
+    DrawEllipse((int)x + 4, (int)y + 5, 30.0f, 6.0f, SHADOW);
+    const Vector2 tl = {x - 15, y - 28}, tr = {x + 15, y - 28}, bl = {x - 25, y}, br = {x + 25, y};
+    tri(tl, tr, br, RAMP_TOP);
+    tri(tl, br, bl, RAMP_TOP);
+    tri((Vector2){x + 8, y - 28}, tr, br, RAMP_SIDE);
+    tri((Vector2){x + 8, y - 28}, br, (Vector2){x + 14, y}, RAMP_SIDE);
+    DrawLine((int)x - 7, (int)y - 25, (int)x - 10, (int)y - 4, RAMP_GROOVE);
+    DrawLine((int)x, (int)y - 25, (int)x, (int)y - 4, RAMP_GROOVE);
+    DrawLineEx(tl, bl, 2.0f, RAMP_EDGE);
+    DrawLineEx(tr, br, 2.0f, RAMP_EDGE);
+    DrawLineEx(tl, tr, 1.0f, RAMP_EDGE);
+    DrawLineEx(bl, br, 4.0f, FROST);
+    DrawLineEx((Vector2){x - 24, y + 3}, (Vector2){x + 24, y + 3}, 2.0f, RAMP_EDGE);
+    /* Orange marker sticks at the corners of the lip. */
+    DrawLineEx((Vector2){x - 27, y + 1}, (Vector2){x - 27, y - 12}, 2.0f, RAMP_MARK);
+    DrawLineEx((Vector2){x + 27, y + 1}, (Vector2){x + 27, y - 12}, 2.0f, RAMP_MARK);
+}
+
 static void draw_item(const app_game_item_t *item)
 {
     const float x = item->pos.x, y = item->pos.y;
@@ -97,9 +124,8 @@ static void draw_item(const app_game_item_t *item)
     case APP_GAME_ITEM_TREE:
         draw_tree(x, y);
         break;
-    case APP_GAME_ITEM_BUMP:
-        DrawEllipse((int)x, (int)y, 13.0f, 5.0f, BUMP);
-        DrawEllipse((int)x - 3, (int)y - 2, 7.0f, 2.0f, FROST);
+    case APP_GAME_ITEM_RAMP:
+        draw_ramp(x, y);
         break;
     case APP_GAME_ITEM_GATE:
     default:
@@ -109,22 +135,53 @@ static void draw_item(const app_game_item_t *item)
     }
 }
 
+/* A skier's body, rotated by `angle` degrees about its middle (a 360 spin or
+ * a stumble). Offsets are from the feet, as in the upright pose. */
+typedef struct {
+    float x, y;           /* Pivot. */
+    float c, s;           /* Cosine and sine of the angle. */
+} pose_t;
+
+static Vector2 at(const pose_t *p, float dx, float dy)
+{
+    dy += 12.0f;          /* Offsets are from the feet; the pivot is 12 px higher. */
+    return (Vector2){p->x + dx * p->c - dy * p->s, p->y + dx * p->s + dy * p->c};
+}
+
+static void box(const pose_t *p, float x0, float y0, float w, float h, Color color)
+{
+    const Vector2 a = at(p, x0, y0), b = at(p, x0 + w, y0), c = at(p, x0 + w, y0 + h), d = at(p, x0, y0 + h);
+    tri(a, b, c, color);
+    tri(a, c, d, color);
+}
+
 /* Skier seen from behind, heading down the slope; lean angles the skis. */
+static void draw_figure(float x, float y, int lean, float angle, Color jacket, Color hat)
+{
+    const float r = angle * 3.14159265f / 180.0f;
+    const pose_t p = {x, y - 12.0f, cosf(r), sinf(r)};
+    const float slant = 7.0f * (float)lean;
+    DrawLineEx(at(&p, -4 - slant * 0.5f, -7), at(&p, -4 + slant, 8), 3.0f, SKI);
+    DrawLineEx(at(&p, 4 - slant * 0.5f, -7), at(&p, 4 + slant, 8), 3.0f, SKI);
+    DrawLineV(at(&p, -9, -16), at(&p, -12 + slant, 2), POLE);
+    DrawLineV(at(&p, 9, -16), at(&p, 12 + slant, 2), POLE);
+    box(&p, -5, -9, 10, 7, PANTS);
+    if (angle == 0.0f) {
+        DrawRectangleRounded((Rectangle){x - 7, y - 21, 14, 13}, 0.4f, 4, jacket);
+    } else {
+        box(&p, -7, -21, 14, 13, jacket);
+    }
+    const Vector2 head = at(&p, 0, -25), cap = at(&p, 0, -28);
+    DrawCircle((int)head.x, (int)head.y, 5.0f, SKIN);
+    DrawCircle((int)cap.x, (int)cap.y, 4.0f, hat);
+}
+
 static void draw_skier(const app_game_world_t *w)
 {
     /* In the air the shadow stays on the snow, shrinking with height. */
     const float h = w->jump_height;
-    DrawEllipse((int)w->skier.x + 3, (int)w->skier.y + 2, 10.0f - h * 0.2f, 3.0f, SHADOW);
-    const float x = w->skier.x, y = w->skier.y - h;
-    const float slant = 7.0f * (float)w->lean;
-    DrawLineEx((Vector2){x - 4 - slant * 0.5f, y - 7}, (Vector2){x - 4 + slant, y + 8}, 3.0f, SKI);
-    DrawLineEx((Vector2){x + 4 - slant * 0.5f, y - 7}, (Vector2){x + 4 + slant, y + 8}, 3.0f, SKI);
-    DrawLine((int)x - 9, (int)y - 16, (int)(x - 12 + slant), (int)y + 2, POLE);
-    DrawLine((int)x + 9, (int)y - 16, (int)(x + 12 + slant), (int)y + 2, POLE);
-    DrawRectangle((int)x - 5, (int)y - 9, 10, 7, PANTS);
-    DrawRectangleRounded((Rectangle){x - 7, y - 21, 14, 13}, 0.4f, 4, JACKET);
-    DrawCircle((int)x, (int)y - 25, 5.0f, SKIN);
-    DrawCircle((int)x, (int)y - 28, 4.0f, HAT);
+    DrawEllipse((int)w->skier.x + 3, (int)w->skier.y + 2, fmaxf(4.0f, 10.0f - h * 0.12f), 3.0f, SHADOW);
+    draw_figure(w->skier.x, w->skier.y - h, w->spinning ? 0 : w->lean, w->spin_angle, JACKET, HAT);
 }
 
 static void draw_crash(const app_game_world_t *w)
@@ -173,8 +230,9 @@ static void draw_actors(const app_game_world_t *w)
         draw_crash(w);
     }
     if (w->popup_life > 0.0f) {
-        DrawText(TextFormat("+%u", (unsigned)w->popup_points), (int)w->popup.x - 14, (int)w->popup.y, 20,
-                 Fade(w->popup_points == 10U ? FLAG_RED : PINE, w->popup_life));
+        const Color color = w->popup_points >= 25U ? FLAG_BLUE : (w->popup_points == 10U ? FLAG_RED : PINE);
+        DrawText(w->popup_text, (int)w->popup.x - MeasureText(w->popup_text, 20) / 2, (int)w->popup.y, 20,
+                 Fade(color, w->popup_life));
     }
 }
 
@@ -206,17 +264,21 @@ static void draw_jump_button(const app_game_world_t *w)
 {
     const int cx = APP_GAME_JUMP_BUTTON_X, cy = APP_GAME_JUMP_BUTTON_Y;
     const float r = (float)APP_GAME_JUMP_BUTTON_R;
-    const Color ink = w->airborne ? Fade(TEXT_MAIN, 0.45f) : TEXT_MAIN;
+    /* Off a ramp the button turns into SPIN until a spin starts. */
+    const bool spin = w->ramp_air && !w->spinning;
+    const bool idle = w->airborne && !spin;
+    const Color ink = idle ? Fade(TEXT_MAIN, 0.45f) : TEXT_MAIN;
     DrawCircle(cx, cy + 3, r, Fade(NAVY, 0.35f));
-    DrawCircle(cx, cy, r, Fade(NAVY, w->airborne ? 0.6f : 0.88f));
-    DrawCircleLines(cx, cy, r - 2.0f, Fade(TEXT_ACCENT, w->airborne ? 0.4f : 0.9f));
+    DrawCircle(cx, cy, r, spin ? Fade(FLAG_BLUE, 0.92f) : Fade(NAVY, idle ? 0.6f : 0.88f));
+    DrawCircleLines(cx, cy, r - 2.0f, Fade(TEXT_ACCENT, idle ? 0.4f : 0.9f));
     for (int i = 0; i < 2; ++i) {
         const float y = (float)cy - 20.0f + 9.0f * (float)i;
         DrawLineEx((Vector2){(float)cx - 11, y + 8}, (Vector2){(float)cx, y}, 3.0f, i ? ink : Fade(ink, 0.6f));
         DrawLineEx((Vector2){(float)cx, y}, (Vector2){(float)cx + 11, y + 8}, 3.0f, i ? ink : Fade(ink, 0.6f));
     }
     DrawLineEx((Vector2){(float)cx - 14, (float)cy + 4}, (Vector2){(float)cx + 14, (float)cy + 4}, 3.0f, TEXT_ACCENT);
-    DrawText("JUMP", cx - MeasureText("JUMP", 12) / 2, cy + 13, 12, ink);
+    const char *label = spin ? "SPIN" : "JUMP";
+    DrawText(label, cx - MeasureText(label, 12) / 2, cy + 13, 12, ink);
 }
 
 static void draw_hud(const app_game_world_t *w, int width)
@@ -292,12 +354,13 @@ static void draw_title_card(const app_game_world_t *w, int width, int height)
         text_centered(TextFormat("SCORE %lu  GATES %lu", (unsigned long)w->score, (unsigned long)w->gates),
                       CARD_Y + 82, 24, TEXT_MAIN, width);
     } else {
-        text_centered(w->tilt_enabled ? "Tilt or drag to steer." : "Drag to steer the skier.", CARD_Y + 80, 20,
+        text_centered(w->tilt_enabled ? "Tilt or drag to steer." : "Drag to steer the skier.", CARD_Y + 74, 20,
                       TEXT_MAIN, width);
-        text_centered("Ski the gates, JUMP the pines!", CARD_Y + 106, 20, TEXT_MAIN, width);
+        text_centered("Ski the gates, JUMP the pines!", CARD_Y + 96, 20, TEXT_MAIN, width);
+        text_centered("Off a ramp, tap JUMP to spin!", CARD_Y + 118, 20, TEXT_MAIN, width);
     }
     if (w->best > 0) {
-        text_centered(TextFormat("BEST %lu", (unsigned long)w->best), CARD_Y + 136, 20, TEXT_ACCENT, width);
+        text_centered(TextFormat("BEST %lu", (unsigned long)w->best), CARD_Y + 142, 20, TEXT_ACCENT, width);
     }
     draw_toggle(APP_GAME_TILT_BUTTON_X, w->tilt_enabled ? "TILT: ON" : "TILT: OFF", w->tilt_enabled);
     draw_toggle(APP_GAME_PAD_BUTTON_X, w->pad_enabled ? "PAD: ON" : "PAD: OFF", w->pad_enabled);
@@ -328,6 +391,7 @@ void game_view_draw(const app_game_world_t *w, int width, int height)
         draw_flag(196.0f, 76.0f, FLAG_RED, true);
         draw_flag(196.0f + (float)APP_GAME_GATE_WIDTH, 76.0f, FLAG_BLUE, false);
         draw_tree(96.0f, 468.0f);
+        draw_ramp(240.0f, 462.0f);
         draw_tree(380.0f, 470.0f);
     }
     if (w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER) {

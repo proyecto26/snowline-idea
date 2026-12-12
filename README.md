@@ -51,6 +51,7 @@ On a blank or unverified board run `python mosaico.py recover` first.
 | Start a run | Tap **TAP TO SKI** |
 | Steer | Drag a finger left or right, or tilt the board |
 | Jump | **JUMP** button at the bottom right (one finger can steer while another jumps), joystick **A**, or Space in the simulator |
+| Spin a 360 | **JUMP** again while flying off a ramp (the button reads **SPIN**) |
 | Turn tilt on or off | **TILT** button on the title screen or in the pause menu |
 | Use a joystick | **PAD** button on the title screen or in the pause menu |
 | Pause | Pause button at the top right |
@@ -66,7 +67,8 @@ Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) 
 
 - Pass between the red and the blue flag of a gate for 10 points.
 - The slope starts at 160 px/s. A gate appears after every 20 objects, and the slope speeds up by 3 px/s after each one, up to 300 px/s.
-- Snow bumps are scenery. Trees end the run, unless you jump over them: a pine passing under the skier gives +5, a snow shower and a 2 s speed boost. Landing on a pine is a crash.
+- Trees end the run, unless you jump over them: a pine passing under the skier gives +5, a snow shower and a 2 s speed boost. Landing on a pine is a crash.
+- Riding over the lip of a ramp launches a big jump: 1.2 s in the air, high enough to clear anything under you. Tap **JUMP** in the air to spin a 360 in 0.6 s. A spin finished before landing scores +25; landing mid-spin is a crash.
 - The best score is kept until the board restarts.
 
 ---
@@ -74,7 +76,7 @@ Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) 
 ## Tests
 
 ```bash
-# Rules: gate scoring with an autopilot, crash flow, tilt, pause and joystick
+# Rules: gate scoring with an autopilot, crash flow, tilt, pause, joystick, jumps, ramps and spins
 cd projects/snowline
 mkdir -p build-test && cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_game/include \
    tests/model_test.c components/app_game/app_game.c -lm -o build-test/model_test && build-test/model_test
@@ -93,6 +95,8 @@ python mosaico.py game sim --project projects/snowline --headless --frames 240 \
     --scenario projects/snowline/tests/tilt_and_pause.json
 python mosaico.py game sim --project projects/snowline --headless --frames 240 \
     --scenario projects/snowline/tests/steer_and_jump.json
+python mosaico.py game sim --project projects/snowline --headless --frames 420 \
+    --scenario projects/snowline/tests/ramp_and_spin.json
 ```
 
 The RNG uses a fixed seed, so the same inputs always produce the same run.
@@ -116,6 +120,7 @@ snowline/
 │   ├── model_test.c               # Host unit tests for the rules
 │   ├── weave_and_crash.json       # Simulator replay
 │   ├── steer_and_jump.json        # Two-finger replay: steer and JUMP
+│   ├── ramp_and_spin.json         # Ride a ramp and land a 360
 │   └── tilt_and_pause.json        # Simulator replay
 ├── docs/snowline.gif
 ├── game.sim.json                  # Sources shared by the Host simulator and firmware

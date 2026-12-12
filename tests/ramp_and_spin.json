@@ -1,0 +1,17 @@
+{
+ "events": [
+  {"frame": 3, "type": "tap", "track_id": 0, "x": 240, "y": 420},
+  {"frame": 4, "type": "pointer", "track_id": 0, "x": 240, "y": 300, "pressed": true},
+  {"frame": 182, "type": "pointer", "track_id": 0, "x": 252, "y": 300, "pressed": true},
+  {"frame": 193, "type": "pointer", "track_id": 0, "x": 256, "y": 300, "pressed": true},
+  {"frame": 236, "type": "pointer", "track_id": 0, "x": 132, "y": 300, "pressed": true},
+  {"frame": 242, "type": "pointer", "track_id": 0, "x": 52, "y": 300, "pressed": true},
+  {"frame": 291, "type": "pointer", "track_id": 0, "x": 28, "y": 300, "pressed": true},
+  {"frame": 293, "type": "action", "code": "jump", "pressed": true},
+  {"frame": 294, "type": "action", "code": "jump", "pressed": false},
+  {"frame": 294, "type": "pointer", "track_id": 0, "x": 48, "y": 300, "pressed": true},
+  {"frame": 381, "type": "pointer", "track_id": 0, "x": 204, "y": 300, "pressed": true},
+  {"frame": 384, "type": "pointer", "track_id": 0, "x": 196, "y": 300, "pressed": true},
+  {"frame": 393, "type": "pointer", "track_id": 0, "x": 160, "y": 300, "pressed": true}
+ ]
+}
