@@ -11,10 +11,11 @@
 
 static const app_game_config_t CONFIG = {480, 480, 30, 0x534E4F57U};
 
-/* Pines collide; ramps would launch the skier, so the gate autopilot avoids them too. */
+/* Pines, other skiers and dogs get in the way; ramps would launch the skier,
+ * so the gate autopilot avoids them too. */
 static bool is_obstacle(const app_game_item_t *it, bool avoid_ramps)
 {
-    return it->alive && (it->kind == APP_GAME_ITEM_TREE || (avoid_ramps && it->kind == APP_GAME_ITEM_RAMP));
+    return it->alive && it->kind != APP_GAME_ITEM_GATE && (avoid_ramps || it->kind != APP_GAME_ITEM_RAMP);
 }
 
 /* Aim for the next gate's centre through a lane free of obstacles: a lane is
@@ -34,7 +35,10 @@ static float lane_toward(const app_game_world_t *w, float goal, bool avoid_ramps
             if (!is_obstacle(it, avoid_ramps) || dy < -12.0f || dy > 150.0f) {
                 continue;
             }
-            if (fabsf(it->pos.x - x) < 24.0f || (dy < 80.0f && it->pos.x > lo && it->pos.x < hi)) {
+            /* Another skier can be anywhere in its weave. */
+            const float ox = it->kind == APP_GAME_ITEM_SKIER ? it->center_x : it->pos.x;
+            const float reach = it->kind == APP_GAME_ITEM_SKIER ? 52.0f : 24.0f;
+            if (fabsf(ox - x) < reach || (dy < 80.0f && ox > lo - reach + 24.0f && ox < hi + reach - 24.0f)) {
                 cost += 10000.0f - 20.0f * dy;
             }
         }
@@ -352,7 +356,7 @@ static int test_jump_over_pine(void)
     }
     CHECK(air <= 18);
     CHECK(w->phase == APP_GAME_PHASE_PLAY);
-    CHECK(w->score == score + 5U && w->boosting);
+    CHECK(w->score >= score + 5U && w->boosting);     /* The pine, maybe more under the same arc. */
     app_game_set_touch(g, 7, 240, 300, false);
     app_game_destroy(&g);
     return 0;
@@ -566,13 +570,200 @@ static int test_land_mid_spin_crashes(void)
     return 0;
 }
 
+/* Steer onto the next `kind` ahead, avoiding everything else, until it is
+ * `lead` px below the skier and lined up within `align` px. Returns the item,
+ * or NULL if the run ended or nothing came. */
+static const app_game_item_t *meet(app_game_handle_t g, app_game_item_kind_t kind, float lead, float align,
+                                   int max_ticks)
+{
+    const app_game_world_t *w = app_game_world(g);
+    for (int t = 0; t < max_ticks && w->phase == APP_GAME_PHASE_PLAY; ++t) {
+        const app_game_item_t *it = next_of(w, kind, lead - 8.0f);
+        const app_game_item_t *close = next_of(w, kind, -4.0f);
+        if (close && close->pos.y - w->skier.y <= lead && fabsf(close->pos.x - w->skier.x) < align) {
+            return close;
+        }
+        float x = autopilot_x(w);
+        if (it) {
+            /* Lead a dog by where it will be when it reaches the skier's line. */
+            const float eta = (it->pos.y - w->skier.y) / w->scroll_speed;
+            x = it->pos.x + (it->kind == APP_GAME_ITEM_DOG ? it->vx * eta : 0.0f);
+        }
+        app_game_set_pointer(g, (int32_t)x, 300, true);
+        app_game_update(g);
+    }
+    return NULL;
+}
+
+static int test_skier_collision_crashes(void)
+{
+    for (uint32_t seed = 1; seed <= 40; ++seed) {
+        app_game_handle_t g = NULL;
+        start_with_seed(&g, seed);
+        const app_game_world_t *w = app_game_world(g);
+        const app_game_item_t *npc = meet(g, APP_GAME_ITEM_SKIER, 40.0f, 30.0f, 30 * 60);
+        bool crashed = false;
+        for (int t = 0; npc && t < 30 && w->phase == APP_GAME_PHASE_PLAY; ++t) {
+            app_game_set_pointer(g, (int32_t)npc->pos.x, 300, true);
+            app_game_update(g);
+            crashed = w->phase == APP_GAME_PHASE_CRASH && fabsf(npc->pos.y - w->skier.y) < 12.0f;
+        }
+        app_game_destroy(&g);
+        if (crashed) {
+            printf("skier collision: seed %lu\n", (unsigned long)seed);
+            return 0;
+        }
+    }
+    CHECK(!"no seed ran into another skier");
+    return 1;
+}
+
+static int test_jump_over_skier(void)
+{
+    for (uint32_t seed = 1; seed <= 40; ++seed) {
+        app_game_handle_t g = NULL;
+        start_with_seed(&g, seed);
+        const app_game_world_t *w = app_game_world(g);
+        const app_game_item_t *npc = meet(g, APP_GAME_ITEM_SKIER, 18.0f, 4.0f, 30 * 60);
+        bool ok = false;
+        if (npc && npc->pos.y - w->skier.y > 10.0f) {
+            const uint32_t score = w->score;
+            app_game_jump(g);
+            for (int t = 0; t < 18 && w->phase == APP_GAME_PHASE_PLAY; ++t) {
+                app_game_set_pointer(g, (int32_t)npc->pos.x, 300, true);
+                app_game_update(g);
+            }
+            ok = w->phase == APP_GAME_PHASE_PLAY && npc->passed && w->score >= score + 5U && !w->boosting;
+        }
+        app_game_destroy(&g);
+        if (ok) {
+            printf("jump over a skier: seed %lu\n", (unsigned long)seed);
+            return 0;
+        }
+    }
+    CHECK(!"no seed jumped another skier");
+    return 1;
+}
+
+/* A dog trips the skier: half speed and a wobble for 0.8 s, never a crash. */
+static int test_dog_stumble(void)
+{
+    for (uint32_t seed = 1; seed <= 60; ++seed) {
+        app_game_handle_t g = NULL;
+        start_with_seed(&g, seed);
+        const app_game_world_t *w = app_game_world(g);
+        const app_game_item_t *dog = meet(g, APP_GAME_ITEM_DOG, 30.0f, 20.0f, 30 * 60);
+        const float vx = dog ? dog->vx : 0.0f;
+        bool stumbled = false;
+        for (int t = 0; dog && t < 20 && w->phase == APP_GAME_PHASE_PLAY && !w->stumbling; ++t) {
+            app_game_set_pointer(g, (int32_t)dog->pos.x, 300, true);
+            app_game_update(g);
+            stumbled = w->stumbling;
+        }
+        if (!stumbled) {
+            app_game_destroy(&g);
+            continue;
+        }
+        const uint32_t score = w->score;
+        CHECK(w->phase == APP_GAME_PHASE_PLAY && dog->passed);
+        app_game_set_pointer(g, (int32_t)w->skier.x, 300, true);
+        const float y0 = dog->pos.y;
+        app_game_update(g);
+        const float step = y0 - dog->pos.y;            /* Slope travel in one tick. */
+        CHECK(step > 0.4f * w->scroll_speed / 30.0f && step < 0.6f * w->scroll_speed / 30.0f);
+        CHECK(fabsf(dog->vx) > fabsf(vx) * 1.9f);       /* Startled: runs off twice as fast. */
+        float wobble = 0.0f;
+        int t = 1;
+        for (; t < 40 && w->stumbling; ++t) {
+            wobble = fmaxf(wobble, fabsf(w->wobble));
+            app_game_set_pointer(g, (int32_t)autopilot_x(w), 300, true);
+            app_game_update(g);
+        }
+        printf("dog stumble: seed %lu, %d ticks, wobble %.0f deg\n", (unsigned long)seed, t, wobble);
+        CHECK(t >= 22 && t <= 24 && wobble > 10.0f);
+        CHECK(w->score == score);
+        app_game_destroy(&g);
+        return 0;
+    }
+    CHECK(!"no seed ran into a dog");
+    return 1;
+}
+
+static int test_jump_over_dog(void)
+{
+    for (uint32_t seed = 1; seed <= 60; ++seed) {
+        app_game_handle_t g = NULL;
+        start_with_seed(&g, seed);
+        const app_game_world_t *w = app_game_world(g);
+        const app_game_item_t *dog = meet(g, APP_GAME_ITEM_DOG, 30.0f, 6.0f, 30 * 60);
+        bool ok = false;
+        if (dog && dog->pos.y - w->skier.y > 20.0f) {
+            const uint32_t score = w->score;
+            app_game_jump(g);
+            for (int t = 0; t < 18 && w->phase == APP_GAME_PHASE_PLAY && !dog->passed; ++t) {
+                app_game_set_pointer(g, (int32_t)dog->pos.x, 300, true);
+                app_game_update(g);
+            }
+            ok = dog->passed && !w->stumbling && w->score >= score + 10U && w->popup_life > 0.0f &&
+                 w->popup_points == 10U;
+        }
+        app_game_destroy(&g);
+        if (ok) {
+            printf("jump over a dog: seed %lu\n", (unsigned long)seed);
+            return 0;
+        }
+    }
+    CHECK(!"no seed jumped a dog");
+    return 1;
+}
+
+/* Other skiers swing around gates and dogs never run through one. */
+static int test_gates_stay_clear(void)
+{
+    int skiers = 0, dogs = 0;
+    for (uint32_t seed = 1; seed <= 12; ++seed) {
+        app_game_handle_t g = NULL;
+        start_with_seed(&g, seed);
+        const app_game_world_t *w = app_game_world(g);
+        for (int t = 0; t < 30 * 90 && w->phase == APP_GAME_PHASE_PLAY; ++t) {
+            app_game_set_pointer(g, (int32_t)autopilot_x(w), 300, true);
+            app_game_update(g);
+            for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
+                const app_game_item_t *gate = &w->items[i];
+                if (!gate->alive || gate->kind != APP_GAME_ITEM_GATE) {
+                    continue;
+                }
+                for (int j = 0; j < APP_GAME_MAX_ITEMS; ++j) {
+                    const app_game_item_t *it = &w->items[j];
+                    const float dy = fabsf(it->pos.y - gate->pos.y);
+                    if (it->alive && it->kind == APP_GAME_ITEM_SKIER && dy < 12.0f) {
+                        CHECK(it->pos.x < gate->pos.x - 8.0f || it->pos.x > gate->pos.x + APP_GAME_GATE_WIDTH + 8.0f);
+                    }
+                    if (it->alive && it->kind == APP_GAME_ITEM_DOG) {
+                        CHECK(dy > 40.0f);
+                    }
+                }
+            }
+            for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
+                skiers += w->items[i].alive && w->items[i].kind == APP_GAME_ITEM_SKIER;
+                dogs += w->items[i].alive && w->items[i].kind == APP_GAME_ITEM_DOG;
+            }
+        }
+        app_game_destroy(&g);
+    }
+    printf("gates clear: %d skier-ticks, %d dog-ticks seen\n", skiers, dogs);
+    CHECK(skiers > 0 && dogs > 0);
+    return 0;
+}
+
 int main(void)
 {
     if (test_gates_score() || test_tree_crash_then_over() || test_tilt_and_pause() || test_joystick() ||
             test_reconnect_is_not_a_press() || test_pause_during_crash() || test_jump_over_pine() ||
             test_land_on_pine_crashes() || test_steer_and_jump_two_fingers() || test_pad_a_jumps() ||
             test_ramp_launches_big_jump() || test_ramp_jump_clears_pine() || test_spin_lands_for_bonus() ||
-            test_land_mid_spin_crashes()) {
+            test_land_mid_spin_crashes() || test_skier_collision_crashes() || test_jump_over_skier() ||
+            test_dog_stumble() || test_jump_over_dog() || test_gates_stay_clear()) {
         return 1;
     }
     printf("ok\n");
