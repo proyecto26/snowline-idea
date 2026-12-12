@@ -175,6 +175,7 @@ typedef struct {
     app_game_radio_t radio;
     app_game_slot_status_t slot[APP_GAME_MAX_PADS];   /**< slot[0] is P1. */
     uint8_t role[APP_GAME_MAX_PADS];  /**< APP_GAME_ROLE_* flags each slot holds now. */
+    uint16_t joined[APP_GAME_MAX_PADS];   /**< Ticks left to confirm that this slot just joined. */
     app_game_point_t skier;     /**< Feet position; y stays fixed while skiing. */
     int8_t lean;                /**< -1 left, 0 straight, 1 right. */
     app_game_point_t skis;      /**< Flying skis after a crash. */
