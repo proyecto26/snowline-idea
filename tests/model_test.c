@@ -152,7 +152,9 @@ static int test_joystick(void)
     app_game_set_pointer(g, APP_GAME_PAD_BUTTON_X + 10, APP_GAME_TILT_BUTTON_Y + 10, false);
     CHECK(w->pad_enabled && w->phase == APP_GAME_PHASE_MENU);
     p = pad(APP_GAME_PAD_CONNECTED, 0.0f, true, false);
+    p.a_pressed = true;                                /* The receiver reports the first press. */
     app_game_set_pad(g, &p);
+    p.a_pressed = false;
     CHECK(w->phase == APP_GAME_PHASE_PLAY && w->pad_status == APP_GAME_PAD_CONNECTED);
 
     /* Stick right steers right, and beats tilt. */
@@ -216,9 +218,76 @@ static int test_joystick(void)
     return 0;
 }
 
+/* Seldon review: a held START across a link timeout must not act twice. */
+static int test_reconnect_is_not_a_press(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    app_game_set_pad_enabled(g, true);
+    app_game_pad_t p = pad(APP_GAME_PAD_CONNECTED, 0.0f, false, false);
+    p.a_pressed = true;
+    app_game_set_pad(g, &p);                           /* A starts a run. */
+    CHECK(w->phase == APP_GAME_PHASE_PLAY);
+    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, false, true);
+    p.start_pressed = true;
+    app_game_set_pad(g, &p);
+    CHECK(w->paused);
+    p = pad(APP_GAME_PAD_WAITING, 0.0f, false, false); /* Link drops, START still held. */
+    app_game_set_pad(g, &p);
+    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, false, true);
+    app_game_set_pad(g, &p);                           /* Back, held, no press event. */
+    CHECK(w->paused);
+    app_game_destroy(&g);
+    return 0;
+}
+
+/* START pauses during the crash too; the frozen crash timer resumes intact. */
+static int test_pause_during_crash(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    app_game_set_pointer(g, 240, 420, true);
+    app_game_set_pointer(g, 240, 420, false);
+    for (int t = 0; t < 30 * 60 && w->phase == APP_GAME_PHASE_PLAY; ++t) {
+        float target = w->skier.x, best = 1e9f;
+        for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
+            const app_game_item_t *it = &w->items[i];
+            if (it->alive && it->kind == APP_GAME_ITEM_TREE && it->pos.y > w->skier.y && it->pos.y < best) {
+                best = it->pos.y;
+                target = it->pos.x;
+            }
+        }
+        app_game_set_pointer(g, (int32_t)target, 300, true);
+        app_game_update(g);
+    }
+    CHECK(w->phase == APP_GAME_PHASE_CRASH);
+    app_game_set_pointer(g, 240, 300, false);
+    app_game_set_pad_enabled(g, true);
+    app_game_pad_t p = pad(APP_GAME_PAD_CONNECTED, 0.0f, false, false);
+    p.start_pressed = true;
+    app_game_set_pad(g, &p);
+    CHECK(w->paused);
+    const uint32_t tick = w->tick;
+    for (int i = 0; i < 30 * 5; ++i) {
+        app_game_update(g);                            /* Five paused seconds. */
+    }
+    CHECK(w->tick == tick && w->phase == APP_GAME_PHASE_CRASH);
+    app_game_set_pad(g, &p);                           /* START again resumes. */
+    CHECK(!w->paused);
+    for (int i = 0; i < 30 * 4; ++i) {
+        app_game_update(g);
+    }
+    CHECK(w->phase == APP_GAME_PHASE_OVER);
+    app_game_destroy(&g);
+    return 0;
+}
+
 int main(void)
 {
-    if (test_gates_score() || test_tree_crash_then_over() || test_tilt_and_pause() || test_joystick()) {
+    if (test_gates_score() || test_tree_crash_then_over() || test_tilt_and_pause() || test_joystick() ||
+            test_reconnect_is_not_a_press() || test_pause_during_crash()) {
         return 1;
     }
     printf("ok\n");

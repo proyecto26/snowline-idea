@@ -77,6 +77,10 @@ Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) 
 cd projects/snowline
 mkdir -p build-test && cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_game/include \
    tests/model_test.c components/app_game/app_game.c -lm -o build-test/model_test && build-test/model_test
+# Joystick receiver state machine
+cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_pad_rx/include -Icomponents/app_pad_rx \
+   tests/pad_rx_test.c components/app_pad_rx/pad_rx_core.c components/app_pad_rx/pad_packet.c \
+   -o build-test/pad_rx_test && build-test/pad_rx_test
 # Joystick packet decoder
 cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_pad_rx/include \
    tests/pad_packet_test.c components/app_pad_rx/pad_packet.c -o build-test/pad_packet_test && build-test/pad_packet_test
