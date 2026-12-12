@@ -10,7 +10,7 @@
   <img src="docs/snowline.gif" alt="Snowline gameplay: the skier weaves between pine trees and passes a red and blue gate" width="360">
 </p>
 
-**A downhill slalom game for the ESP-Mosaico.** The slope scrolls up the 480×480 touch screen while you steer a skier between pairs of flags, around the pines and past other skiers and dogs. Drag with a finger or tilt the board, score 10 for every gate, and the slope gets faster after each one. Hit a tree and the skis fly off.
+**A downhill slalom game for the ESP-Mosaico.** The slope scrolls up the 480×480 touch screen while you steer a skier between pairs of flags, around the pines and past other skiers and dogs. Drag with a finger or tilt the board, score 10 for every gate, and the slope gets faster after each one. Hit a tree and the skis fly off. Every so often an avalanche chases you down the slope.
 
 Everything is drawn with vector primitives at runtime, so the game ships no texture or font assets. Rules and drawing are plain C shared by the device firmware and the Host simulator.
 
@@ -52,6 +52,7 @@ On a blank or unverified board run `python mosaico.py recover` first.
 | Steer | Drag a finger left or right, or tilt the board |
 | Jump | **JUMP** button at the bottom right (one finger can steer while another jumps), joystick **A**, or Space in the simulator |
 | Spin a 360 | **JUMP** again while flying off a ramp (the button reads **SPIN**) |
+| Escape an avalanche wave | **JUMP** while the button flashes **JUMP!** |
 | Turn tilt on or off | **TILT** button on the title screen or in the pause menu |
 | Use a joystick | **PAD** button on the title screen or in the pause menu |
 | Pause | Pause button at the top right |
@@ -71,6 +72,8 @@ Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) 
 - Other skiers go down slower than you, weaving from side to side. Hitting one is a crash; jumping over one gives +5.
 - Dogs run straight across the slope. Running into one makes you stumble: half speed and a wobble for 0.8 s. Jumping over one gives +10.
 - Riding over the lip of a ramp launches a big jump: 1.2 s in the air, high enough to clear anything under you. Tap **JUMP** in the air to spin a 360 in 0.6 s. A spin finished before landing scores +25; landing mid-spin is a crash.
+- After 40 s of play an avalanche starts, announced by a 2 s banner. Its front rolls down from the top at 10 px/s, 3 px/s faster for each later avalanche, and the speed boost from a pine pushes it back at 30 px/s. Survive 20 s for +25 and the front rolls away; if it reaches the skier you are buried and the run ends. The next one starts 35 s after you outrun the last, 3 s sooner each time, never sooner than 20 s.
+- The first crash during an avalanche is not the end: the skier tumbles for 1 s, then rides the wave while **JUMP!** flashes for 1 s. Jump in time to get off it with the front a little further back. Miss it and you are buried. This rescue works once per avalanche.
 - The best score is kept until the board restarts.
 
 ---
@@ -83,6 +86,9 @@ Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) 
 cd projects/snowline
 mkdir -p build-test && cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_game/include \
    tests/model_test.c components/app_game/app_game.c -lm -o build-test/model_test && build-test/model_test
+# Avalanche chase and surf rescue: timing, precedence, rescue and pause (white-box, builds the rules in)
+cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_game/include \
+   tests/avalanche_test.c -lm -o build-test/avalanche_test && build-test/avalanche_test
 # Joystick receiver state machine
 cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_pad_rx/include -Icomponents/app_pad_rx \
    tests/pad_rx_test.c components/app_pad_rx/pad_rx_core.c components/app_pad_rx/pad_packet.c \
@@ -102,6 +108,12 @@ python mosaico.py game sim --project projects/snowline --headless --frames 600 \
     --scenario projects/snowline/tests/ramp_and_spin.json
 python mosaico.py game sim --project projects/snowline --headless --frames 900 \
     --scenario projects/snowline/tests/skiers_and_dogs.json
+python mosaico.py game sim --project projects/snowline --headless --frames 2000 \
+    --scenario projects/snowline/tests/avalanche_outrun.json
+python mosaico.py game sim --project projects/snowline --headless --frames 2000 \
+    --scenario projects/snowline/tests/avalanche_rescue.json
+python mosaico.py game sim --project projects/snowline --headless --frames 1800 \
+    --scenario projects/snowline/tests/avalanche_buried.json
 ```
 
 The RNG uses a fixed seed, so the same inputs always produce the same run.
@@ -123,10 +135,14 @@ snowline/
 ├── main/game_entry.c              # Selects the game module for the Engine
 ├── tests/
 │   ├── model_test.c               # Host unit tests for the rules
+│   ├── avalanche_test.c           # White-box tests for the avalanche chase
 │   ├── weave_and_crash.json       # Simulator replay
 │   ├── steer_and_jump.json        # Two-finger replay: steer and JUMP
 │   ├── ramp_and_spin.json         # Ride a ramp and land a 360
 │   ├── skiers_and_dogs.json       # Trip over a dog, weave past other skiers
+│   ├── avalanche_outrun.json      # Jump pines to outrun the first avalanche
+│   ├── avalanche_rescue.json      # Crash in the chase, jump off the wave, outrun it
+│   ├── avalanche_buried.json      # Ignore the avalanche and get buried
 │   └── tilt_and_pause.json        # Simulator replay
 ├── docs/snowline.gif
 ├── game.sim.json                  # Sources shared by the Host simulator and firmware

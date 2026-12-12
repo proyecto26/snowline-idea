@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /* Snowline rules: the slope scrolls up past a skier held in the upper part
  * of the screen. Trees and other skiers end the run, dogs trip you up, ramps
- * launch big jumps, and passing between the two flags of a gate scores.
- * Pure C, no rendering. */
+ * launch big jumps, and passing between the two flags of a gate scores. Every
+ * so often an avalanche chases the skier down. Pure C, no rendering. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,6 +67,7 @@
 #define CRASH_BRAKE_MS       600     /* The slope slows to a stop over this time. */
 #define SKIS_SPIN_DEG_S      540.0f
 #define POPUP_LIFETIME_S     0.8f
+#define HEADLINE_LIFETIME_S  1.5f
 
 /* Jumps: airborne time, arc height, the pine bonus and its speed boost. */
 #define JUMP_TICKS           18      /* 0.6 s at 30 Hz. */
@@ -96,6 +97,27 @@
 #define STUMBLE_SLOW         0.5f    /* Slope speed while stumbling. */
 #define STUMBLE_WOBBLE_DEG   22.0f
 
+/* Avalanche chase, in milliseconds and pixels. Gaps count from the end of the
+ * previous chase (the moment it is outrun) to the start of the next front. */
+#define AVAL_FIRST_MS        40000
+#define AVAL_GAP_MS          35000
+#define AVAL_GAP_STEP_MS     3000    /* Each later gap is this much shorter... */
+#define AVAL_GAP_FLOOR_MS    20000   /* ...but never shorter than this. */
+#define AVAL_WARN_MS         2000    /* Banner before the front starts. */
+#define AVAL_SURVIVE_MS      20000
+#define AVAL_CLOSE           10.0f   /* Front speed toward the skier, px/s... */
+#define AVAL_CLOSE_STEP      3.0f    /* ...plus this for each avalanche after the first. */
+#define AVAL_PUSH            30.0f   /* A boost pushes it back this fast, px/s. */
+#define AVAL_START_Y         60.0f   /* Leading edge when it appears, just under the HUD. */
+#define AVAL_MIN_Y           60.0f   /* Pushed back no further during a chase. */
+#define AVAL_REACH           14.0f   /* Buried once the edge is this close above the feet. */
+#define AVAL_RECEDE          160.0f  /* Rolling back off the top, px/s. */
+#define AVAL_POINTS          25U
+#define TUMBLE_MS            1000    /* Surf rescue: tumbling after the crash... */
+#define WAVE_MS              1000    /* ...then riding the wave, JUMP to get off. */
+#define RESCUE_PUSHBACK      80.0f   /* A rescue leaves the front this far behind. */
+#define RESCUE_SLOW          0.5f    /* Slope speed while tumbling and surfing. */
+
 /* Ramp jumps and the 360 spin. */
 #define RAMP_JUMP_TICKS      36      /* 1.2 s at 30 Hz. */
 #define RAMP_JUMP_HEIGHT     48.0f
@@ -119,6 +141,10 @@ struct app_game {
     float jump_peak;             /* Height of the current jump, px. */
     uint8_t spin_ticks;
     uint8_t stumble_ticks;
+    uint32_t aval_ticks;         /* Until the next front starts (quiet and warning). */
+    uint32_t survive_ticks;      /* Left to survive in the current chase. */
+    uint32_t rescue_ticks;       /* Left in the current rescue stage. */
+    bool rescue_used;            /* One surf rescue per avalanche. */
     uint8_t boost_ticks;
     uint32_t rng;
     int32_t spawn_timer_ms;
@@ -150,6 +176,11 @@ static int32_t rng_between(app_game_handle_t g, int32_t lo, int32_t hi)
 static float clampf(float v, float lo, float hi)
 {
     return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static uint32_t ms_to_ticks(app_game_handle_t g, uint32_t ms)
+{
+    return ms * g->config.tick_hz / 1000U;
 }
 
 /* Fingers already down when the screen changes must not act on the new one. */
@@ -276,6 +307,7 @@ static void start_run(app_game_handle_t g)
     w->lean = 0;
     w->trail_count = 0;
     w->popup_life = 0.0f;
+    w->headline_life = 0.0f;
     w->scroll_speed = START_SCROLL;
     w->skier.x = (float)g->config.width * 0.5f;
     w->skier.y = SKIER_Y;
@@ -299,6 +331,16 @@ static void start_run(app_game_handle_t g)
     w->spins = 0;
     w->stumbling = false;
     w->wobble = 0.0f;
+    w->avalanche = APP_GAME_AVALANCHE_NONE;
+    w->avalanche_y = 0.0f;
+    w->avalanche_left = 0.0f;
+    w->avalanches = 0;
+    w->rescue = APP_GAME_RESCUE_NONE;
+    w->buried = false;
+    g->aval_ticks = ms_to_ticks(g, AVAL_FIRST_MS);
+    g->survive_ticks = 0;
+    g->rescue_ticks = 0;
+    g->rescue_used = false;
     w->jump_height = 0.0f;
     memset(w->shower, 0, sizeof(w->shower));
 }
@@ -368,7 +410,7 @@ static bool hits_tree(const app_game_world_t *w, const app_game_item_t *tree)
            fabsf(tree->pos.y - w->skier.y) < TREE_HALF_H + SKIER_HALF_H;
 }
 
-static void crash(app_game_handle_t g)
+static void end_run(app_game_handle_t g)
 {
     app_game_world_t *w = &g->world;
     w->phase = APP_GAME_PHASE_CRASH;
@@ -381,6 +423,13 @@ static void crash(app_game_handle_t g)
     }
 }
 
+/* Big messages get their own slot so a score popup never hides them. */
+static void show_headline(app_game_handle_t g, const char *text)
+{
+    snprintf(g->world.headline, sizeof(g->world.headline), "%s", text);
+    g->world.headline_life = 1.0f;
+}
+
 static void show_popup(app_game_handle_t g, float x, float y, uint8_t points, const char *text)
 {
     app_game_world_t *w = &g->world;
@@ -389,6 +438,134 @@ static void show_popup(app_game_handle_t g, float x, float y, uint8_t points, co
     w->popup_life = 1.0f;
     w->popup_points = points;
     snprintf(w->popup_text, sizeof(w->popup_text), "%s", text);
+}
+
+/* The skier stops dead: no jump, spin or stumble carries on. */
+static void stop_moves(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    g->jump_ticks = 0;
+    g->spin_ticks = 0;
+    g->stumble_ticks = 0;
+    w->airborne = false;
+    w->ramp_air = false;
+    w->spinning = false;
+    w->spin_angle = 0.0f;
+    w->stumbling = false;
+    w->wobble = 0.0f;
+    w->jump_height = 0.0f;
+}
+
+/* A crash ends the run, except the first one in a chase, which starts the
+ * surf rescue. Collisions during a rescue are ignored. */
+static void crash(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    if (w->rescue != APP_GAME_RESCUE_NONE) {
+        return;
+    }
+    if (w->avalanche == APP_GAME_AVALANCHE_CHASE && !g->rescue_used) {
+        stop_moves(g);
+        g->rescue_used = true;
+        g->rescue_ticks = ms_to_ticks(g, TUMBLE_MS);
+        g->skier_vx = 0.0f;
+        w->rescue = APP_GAME_RESCUE_TUMBLE;
+        return;
+    }
+    end_run(g);
+}
+
+static void bury(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    stop_moves(g);
+    w->rescue = APP_GAME_RESCUE_NONE;
+    w->buried = true;
+    end_run(g);
+    g->skis_vx = 0.0f;
+    show_headline(g, "BURIED!");
+}
+
+static uint32_t gap_ticks(app_game_handle_t g)
+{
+    /* After avalanche n (1-based): 35 s, 32 s, 29 s, ... never under 20 s. */
+    const int32_t gap = AVAL_GAP_MS - AVAL_GAP_STEP_MS * (int32_t)(g->world.avalanches - 1U);
+    return ms_to_ticks(g, (uint32_t)(gap > AVAL_GAP_FLOOR_MS ? gap : AVAL_GAP_FLOOR_MS));
+}
+
+/* Countdown, banner and the chase itself. Runs before collisions so that
+ * burial wins over a crash in the same tick. */
+static void update_avalanche(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    const float reach = w->skier.y - AVAL_REACH;
+    if (w->avalanche == APP_GAME_AVALANCHE_RECEDING) {
+        w->avalanche_y -= AVAL_RECEDE * g->dt;
+    }
+    if (w->avalanche != APP_GAME_AVALANCHE_CHASE) {
+        if (g->aval_ticks > 0) {
+            --g->aval_ticks;
+        }
+        if (w->avalanche == APP_GAME_AVALANCHE_RECEDING && w->avalanche_y > -40.0f) {
+            return;                       /* Still rolling away. */
+        }
+        if (g->aval_ticks == 0) {
+            w->avalanche = APP_GAME_AVALANCHE_CHASE;
+            w->avalanche_y = AVAL_START_Y;
+            w->avalanche_left = 1.0f;
+            ++w->avalanches;
+            g->survive_ticks = ms_to_ticks(g, AVAL_SURVIVE_MS);
+            g->rescue_used = false;
+        } else {
+            w->avalanche = g->aval_ticks <= ms_to_ticks(g, AVAL_WARN_MS) ?
+                           APP_GAME_AVALANCHE_WARNING : APP_GAME_AVALANCHE_NONE;
+            w->avalanche_y = w->avalanche == APP_GAME_AVALANCHE_NONE ? 0.0f : w->avalanche_y;
+        }
+        return;
+    }
+    if (w->rescue == APP_GAME_RESCUE_TUMBLE) {
+        /* The front catches up with the tumbling skier. */
+        w->avalanche_y += (reach + 8.0f - w->avalanche_y) * clampf(6.0f * g->dt, 0.0f, 1.0f);
+        if (--g->rescue_ticks == 0) {
+            w->rescue = APP_GAME_RESCUE_WAVE;
+            g->rescue_ticks = ms_to_ticks(g, WAVE_MS);
+        }
+        return;
+    }
+    if (w->rescue == APP_GAME_RESCUE_WAVE) {
+        w->avalanche_y = reach + 8.0f;    /* Riding the crest. */
+        if (--g->rescue_ticks == 0) {
+            bury(g);
+        }
+        return;
+    }
+    const float close = AVAL_CLOSE + AVAL_CLOSE_STEP * (float)(w->avalanches - 1U);
+    w->avalanche_y += (w->boosting ? -AVAL_PUSH : close) * g->dt;
+    w->avalanche_y = fmaxf(w->avalanche_y, AVAL_MIN_Y);
+    if (w->avalanche_y >= reach) {
+        bury(g);
+        return;
+    }
+    if (g->survive_ticks > 0) {
+        --g->survive_ticks;
+    }
+    w->avalanche_left = (float)g->survive_ticks / (float)ms_to_ticks(g, AVAL_SURVIVE_MS);
+}
+
+/* After collisions: a crash this tick already started a rescue or ended the
+ * run, so it wins over outrunning the front. */
+static void check_outran(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    if (w->phase != APP_GAME_PHASE_PLAY || w->avalanche != APP_GAME_AVALANCHE_CHASE ||
+            w->rescue != APP_GAME_RESCUE_NONE || g->survive_ticks > 0) {
+        return;
+    }
+    w->score += AVAL_POINTS;
+    w->avalanche = APP_GAME_AVALANCHE_RECEDING;
+    w->avalanche_left = 0.0f;
+    g->aval_ticks = gap_ticks(g);
+    show_headline(g, "OUTRAN IT!");
 }
 
 /* A gate scores when its flags cross the skier's line with the skier between them. */
@@ -471,7 +648,7 @@ static void update_jump(app_game_handle_t g)
             w->spin_angle = 0.0f;
             w->score += SPIN_POINTS;
             ++w->spins;
-            show_popup(g, w->skier.x, w->skier.y - 70.0f, (uint8_t)SPIN_POINTS, "360!");
+            show_headline(g, "360!");
         }
     }
     if (g->jump_ticks > 0) {
@@ -597,7 +774,7 @@ static void update_items(app_game_handle_t g, float dy)
             item->alive = false;
             continue;
         }
-        if (w->phase != APP_GAME_PHASE_PLAY) {
+        if (w->phase != APP_GAME_PHASE_PLAY || w->rescue != APP_GAME_RESCUE_NONE) {
             continue;
         }
         if (item->kind == APP_GAME_ITEM_GATE) {
@@ -628,6 +805,10 @@ static void update_crash(app_game_handle_t g, int32_t step_ms, float dy)
 {
     app_game_world_t *w = &g->world;
     w->skier.y -= dy;                     /* The fallen skier stays on the slope. */
+    if (w->buried) {
+        /* The snow rolls on over the skier. */
+        w->avalanche_y = fminf(w->avalanche_y + 90.0f * g->dt, w->skier.y + 40.0f);
+    }
     w->skis.x += g->skis_vx * g->dt;
     w->skis.y -= dy * 0.5f;
     w->skis_angle += SKIS_SPIN_DEG_S * g->dt;
@@ -807,7 +988,14 @@ void app_game_jump(app_game_handle_t game)
         return;
     }
     app_game_world_t *w = &game->world;
-    if (game->jump_ticks == 0) {
+    if (w->rescue == APP_GAME_RESCUE_WAVE) {
+        /* Off the wave: the front falls back a little and the chase goes on. */
+        w->rescue = APP_GAME_RESCUE_NONE;
+        w->avalanche_y = fmaxf(AVAL_MIN_Y, w->skier.y - AVAL_REACH - RESCUE_PUSHBACK);
+        launch(game, JUMP_TICKS, JUMP_HEIGHT);
+    } else if (w->rescue != APP_GAME_RESCUE_NONE) {
+        return;                          /* Still tumbling. */
+    } else if (game->jump_ticks == 0) {
         launch(game, JUMP_TICKS, JUMP_HEIGHT);
     } else if (w->ramp_air && game->spin_ticks == 0) {
         game->spin_ticks = SPIN_TICKS;
@@ -899,13 +1087,19 @@ void app_game_update(app_game_handle_t game)
         return;
     }
     float dy = w->scroll_speed * game->dt * (game->boost_ticks > 0 ? BOOST_FACTOR : 1.0f) *
-               (game->stumble_ticks > 0 ? STUMBLE_SLOW : 1.0f);
+               (game->stumble_ticks > 0 ? STUMBLE_SLOW : 1.0f) *
+               (w->rescue != APP_GAME_RESCUE_NONE ? RESCUE_SLOW : 1.0f);
     if (w->phase == APP_GAME_PHASE_CRASH) {
         /* Brake to a stop so the wipeout stays on screen. */
         const float left = (float)(game->crash_ms - (CRASH_MS - CRASH_BRAKE_MS)) / (float)CRASH_BRAKE_MS;
         dy *= clampf(left, 0.0f, 1.0f);
     }
     if (w->phase == APP_GAME_PHASE_PLAY) {
+        update_avalanche(game);
+    }
+    if (w->phase == APP_GAME_PHASE_PLAY && w->rescue != APP_GAME_RESCUE_NONE) {
+        game->skier_vx = 0.0f;           /* Tumbling or surfing: no steering, no tracks. */
+    } else if (w->phase == APP_GAME_PHASE_PLAY) {
         steer_skier(game);
         if (!w->airborne) {
             push_trail(game);            /* The tracks break while flying. */
@@ -923,9 +1117,13 @@ void app_game_update(app_game_handle_t game)
         w->shower[i].pos.y -= dy;        /* Flakes stay with the slope. */
     }
     update_items(game, dy);
+    check_outran(game);
     if (w->popup_life > 0.0f) {
         w->popup.y -= dy;
         w->popup_life -= game->dt / POPUP_LIFETIME_S;
+    }
+    if (w->headline_life > 0.0f) {
+        w->headline_life -= game->dt / HEADLINE_LIFETIME_S;
     }
 }
 
