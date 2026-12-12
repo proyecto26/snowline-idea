@@ -69,6 +69,21 @@ static float autopilot_x(const app_game_world_t *w)
     return lane_toward(w, gate ? gate->pos.x + APP_GAME_GATE_WIDTH * 0.5f : w->skier.x, true);
 }
 
+/* Presses act at the start of the next tick, as in the game: JUMP, then a tick. */
+static void jump(app_game_handle_t g)
+{
+    app_game_jump(g);
+    app_game_update(g);
+}
+
+/* Tap the title card and let the run start. */
+static void tap_to_start(app_game_handle_t g)
+{
+    app_game_set_pointer(g, 240, 420, true);
+    app_game_set_pointer(g, 240, 420, false);
+    app_game_update(g);
+}
+
 static int test_gates_score(void)
 {
     app_game_handle_t g = NULL;
@@ -76,6 +91,8 @@ static int test_gates_score(void)
     app_game_set_pointer(g, 240, 420, true);   /* Below the title's TILT button. */
     app_game_set_pointer(g, 240, 420, false);
     const app_game_world_t *w = app_game_world(g);
+    CHECK(w->phase == APP_GAME_PHASE_MENU);            /* Presses act at the next tick. */
+    app_game_update(g);
     CHECK(w->phase == APP_GAME_PHASE_PLAY);
     for (int t = 0; t < 30 * 90 && w->phase == APP_GAME_PHASE_PLAY; ++t) {
         app_game_set_pointer(g, (int32_t)autopilot_x(w), 300, true);
@@ -94,8 +111,7 @@ static int test_tree_crash_then_over(void)
 {
     app_game_handle_t g = NULL;
     CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
-    app_game_set_pointer(g, 240, 420, true);   /* Below the title's TILT button. */
-    app_game_set_pointer(g, 240, 420, false);
+    tap_to_start(g);
     const app_game_world_t *w = app_game_world(g);
     int t = 0;
     for (; t < 30 * 60 && w->phase == APP_GAME_PHASE_PLAY; ++t) {
@@ -119,6 +135,7 @@ static int test_tree_crash_then_over(void)
     CHECK(w->phase == APP_GAME_PHASE_OVER);
     CHECK(w->skier.y > 40.0f);           /* The wipeout stays on screen. */
     app_game_set_pointer(g, 240, 420, true);
+    app_game_update(g);
     CHECK(w->phase == APP_GAME_PHASE_PLAY);
     app_game_destroy(&g);
     return 0;
@@ -144,12 +161,14 @@ static int test_tilt_and_pause(void)
     CHECK(w->skier.x < 200.0f);
     const float x = w->skier.x;
     app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, true);
-    CHECK(w->paused);
     const uint32_t tick = w->tick;
     app_game_update(g);
-    CHECK(w->tick == tick);                            /* Paused world is frozen. */
+    CHECK(w->paused && w->tick == tick);               /* Paused at once: the world is frozen. */
+    app_game_update(g);
+    CHECK(w->tick == tick);
     app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, false);
     app_game_set_pointer(g, 240, APP_GAME_MENU_RESUME_Y + 10, true);   /* Resume re-levels. */
+    app_game_update(g);
     CHECK(!w->paused);
     for (int i = 0; i < 15; ++i) {
         app_game_update(g);                            /* Finger still on RESUME: must not steer. */
@@ -158,10 +177,12 @@ static int test_tilt_and_pause(void)
     app_game_set_pointer(g, 240, APP_GAME_MENU_RESUME_Y + 10, false);
     app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, true);
     app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, false);
+    app_game_update(g);
     app_game_set_pointer(g, 240, APP_GAME_MENU_TILT_Y + 10, true);
-    CHECK(!w->tilt_enabled);
+    CHECK(!w->tilt_enabled);                           /* Toggles act at once. */
     app_game_set_pointer(g, 240, APP_GAME_MENU_TILT_Y + 10, false);
     app_game_set_pointer(g, 240, APP_GAME_MENU_QUIT_Y + 10, true);
+    app_game_update(g);
     CHECK(w->phase == APP_GAME_PHASE_MENU && !w->paused && !w->tilt_enabled);
     app_game_destroy(&g);
     return 0;
@@ -175,6 +196,13 @@ static app_game_inputs_t solo(app_game_slot_status_t status, float x, bool a_pre
     return in;
 }
 
+/* Report one receiver sample and run the tick that acts on it. */
+static void pad_tick(app_game_handle_t g, const app_game_inputs_t *in)
+{
+    app_game_set_inputs(g, in);
+    app_game_update(g);
+}
+
 static int test_joystick(void)
 {
     app_game_handle_t g = NULL;
@@ -182,31 +210,30 @@ static int test_joystick(void)
     const app_game_world_t *w = app_game_world(g);
     CHECK(!w->pad_enabled);
     app_game_inputs_t p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, true, false);
-    app_game_set_inputs(g, &p);
+    pad_tick(g, &p);
     CHECK(w->phase == APP_GAME_PHASE_MENU && w->slot[0] == APP_GAME_SLOT_EMPTY);   /* PAD off: ignored. */
 
     /* The title's PAD toggle turns it on; A starts a run on press. */
     app_game_set_pointer(g, APP_GAME_PAD_BUTTON_X + 10, APP_GAME_TILT_BUTTON_Y + 10, true);
     app_game_set_pointer(g, APP_GAME_PAD_BUTTON_X + 10, APP_GAME_TILT_BUTTON_Y + 10, false);
     CHECK(w->pad_enabled && w->phase == APP_GAME_PHASE_MENU);
-    app_game_set_inputs(g, &p);
-    CHECK(w->phase == APP_GAME_PHASE_PLAY && w->slot[0] == APP_GAME_SLOT_CONNECTED);
+    pad_tick(g, &p);
+    CHECK(w->phase == APP_GAME_PHASE_PLAY && w->slot[0] == APP_GAME_SLOT_CONNECTED && !w->airborne);
     CHECK(w->radio == APP_GAME_RADIO_LISTENING);
+    CHECK(w->role[0] == (APP_GAME_ROLE_STEER | APP_GAME_ROLE_JUMP) && w->role[1] == 0);
 
     /* Stick right steers right, and beats tilt. */
     app_game_set_tilt(g, -0.45f, 0.0f);
     p = solo(APP_GAME_SLOT_CONNECTED, 1.0f, false, false);
     for (int i = 0; i < 15; ++i) {
-        app_game_set_inputs(g, &p);
-        app_game_update(g);
+        pad_tick(g, &p);
     }
     CHECK(w->skier.x > 300.0f);
 
     /* A finger beats the stick. */
     for (int i = 0; i < 30; ++i) {
         app_game_set_pointer(g, 100, 420, true);
-        app_game_set_inputs(g, &p);
-        app_game_update(g);
+        pad_tick(g, &p);
     }
     CHECK(w->skier.x < 140.0f);
     app_game_set_pointer(g, 100, 420, false);
@@ -214,52 +241,38 @@ static int test_joystick(void)
     /* START pauses on press, a sample without a press changes nothing, START
      * again resumes. */
     p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, false, true);
-    app_game_set_inputs(g, &p);
+    pad_tick(g, &p);
     CHECK(w->paused);
     p.pad[0].start_pressed = false;
-    app_game_set_inputs(g, &p);
+    pad_tick(g, &p);
     CHECK(w->paused);
     p.pad[0].start_pressed = true;
-    app_game_set_inputs(g, &p);
+    pad_tick(g, &p);
     CHECK(!w->paused);
 
-    /* START pauses, A resumes. */
-    app_game_set_inputs(g, &p);
+    /* START pauses, A resumes and does not also jump. */
+    pad_tick(g, &p);
     CHECK(w->paused);
     p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, true, false);
-    app_game_set_inputs(g, &p);
-    CHECK(!w->paused && !w->airborne);                 /* Resuming does not also jump. */
+    pad_tick(g, &p);
+    CHECK(!w->paused && !w->airborne);
 
     /* Silence: the stick no longer steers and tilt takes over again. */
     const float x = w->skier.x;
     app_game_set_tilt(g, -0.9f, 0.0f);                 /* Resume re-levelled at -0.45. */
     p = solo(APP_GAME_SLOT_RESERVED, 0.0f, false, false);
     for (int i = 0; i < 15; ++i) {
-        app_game_set_inputs(g, &p);
-        app_game_update(g);
+        pad_tick(g, &p);
     }
     CHECK(w->slot[0] == APP_GAME_SLOT_RESERVED && w->skier.x > x);   /* Mirrored tilt goes right. */
 
     /* The pause menu's PAD entry turns it off and forgets the slots. */
     app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, true);
     app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, false);
+    app_game_update(g);
     app_game_set_pointer(g, 240, APP_GAME_MENU_PAD_Y + 10, true);
     CHECK(!w->pad_enabled && w->radio == APP_GAME_RADIO_OFF && w->slot[0] == APP_GAME_SLOT_EMPTY);
-    app_game_destroy(&g);
-    return 0;
-}
-
-/* P2 has no role yet: its presses and stick are ignored. */
-static int test_second_slot_ignored(void)
-{
-    app_game_handle_t g = NULL;
-    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
-    const app_game_world_t *w = app_game_world(g);
-    app_game_set_pad_enabled(g, true);
-    app_game_inputs_t p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, false, false);
-    p.pad[1] = (app_game_pad_t) {APP_GAME_SLOT_CONNECTED, 1.0f, true, true};
-    app_game_set_inputs(g, &p);
-    CHECK(w->phase == APP_GAME_PHASE_MENU && w->slot[1] == APP_GAME_SLOT_CONNECTED);
+    CHECK(w->role[0] == 0);
     app_game_destroy(&g);
     return 0;
 }
@@ -270,8 +283,7 @@ static int test_pause_during_crash(void)
     app_game_handle_t g = NULL;
     CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
     const app_game_world_t *w = app_game_world(g);
-    app_game_set_pointer(g, 240, 420, true);
-    app_game_set_pointer(g, 240, 420, false);
+    tap_to_start(g);
     for (int t = 0; t < 30 * 60 && w->phase == APP_GAME_PHASE_PLAY; ++t) {
         float target = w->skier.x, best = 1e9f;
         for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
@@ -288,14 +300,14 @@ static int test_pause_during_crash(void)
     app_game_set_pointer(g, 240, 300, false);
     app_game_set_pad_enabled(g, true);
     app_game_inputs_t p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, false, true);
-    app_game_set_inputs(g, &p);
-    CHECK(w->paused);
+    pad_tick(g, &p);
+    CHECK(w->paused && w->phase == APP_GAME_PHASE_CRASH);
     const uint32_t tick = w->tick;
     for (int i = 0; i < 30 * 5; ++i) {
         app_game_update(g);                            /* Five paused seconds. */
     }
     CHECK(w->tick == tick && w->phase == APP_GAME_PHASE_CRASH);
-    app_game_set_inputs(g, &p);                        /* START again resumes. */
+    pad_tick(g, &p);                                   /* START again resumes. */
     CHECK(!w->paused);
     for (int i = 0; i < 30 * 4; ++i) {
         app_game_update(g);
@@ -315,7 +327,7 @@ static int run_to_pine(app_game_handle_t g, float lead, int max_ticks)
             app_game_set_touch(g, 7, (int32_t)tree->pos.x, 300, true);
             if (!w->airborne && tree->pos.y - w->skier.y <= lead && tree->pos.y - w->skier.y > lead - 6.0f &&
                     fabsf(tree->pos.x - w->skier.x) < 3.0f) {
-                app_game_jump(g);
+                jump(g);
                 return t;
             }
         }
@@ -329,12 +341,11 @@ static int test_jump_over_pine(void)
     app_game_handle_t g = NULL;
     CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
     const app_game_world_t *w = app_game_world(g);
-    app_game_set_pointer(g, 240, 420, true);
-    app_game_set_pointer(g, 240, 420, false);
+    tap_to_start(g);
     CHECK(run_to_pine(g, 36.0f, 30 * 60) >= 0);
     const uint32_t score = w->score;
     CHECK(w->airborne);
-    app_game_jump(g);                                  /* No double jump. */
+    jump(g);                                  /* No double jump. */
     int air = 0;
     while (w->airborne && air < 40) {
         app_game_update(g);
@@ -353,8 +364,7 @@ static int test_land_on_pine_crashes(void)
     app_game_handle_t g = NULL;
     CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
     const app_game_world_t *w = app_game_world(g);
-    app_game_set_pointer(g, 240, 420, true);
-    app_game_set_pointer(g, 240, 420, false);
+    tap_to_start(g);
     CHECK(run_to_pine(g, 100.0f, 30 * 60) >= 0);       /* Far too early: lands on it. */
     for (int i = 0; i < 40 && w->phase == APP_GAME_PHASE_PLAY; ++i) {
         app_game_update(g);
@@ -372,8 +382,10 @@ static int test_steer_and_jump_two_fingers(void)
         CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
         const app_game_world_t *w = app_game_world(g);
         app_game_set_touch(g, 11, 240, 420, true);     /* Starts the run and steers. */
+        app_game_update(g);
         app_game_set_touch(g, 11, 100, 420, true);
         app_game_set_touch(g, 12, APP_GAME_JUMP_BUTTON_X, APP_GAME_JUMP_BUTTON_Y, true);
+        app_game_update(g);
         CHECK(w->airborne);
         for (int i = 0; i < 20; ++i) {
             app_game_set_touch(g, 12, APP_GAME_JUMP_BUTTON_X + 5, APP_GAME_JUMP_BUTTON_Y, true);
@@ -409,9 +421,9 @@ static int test_pad_a_jumps(void)
     const app_game_world_t *w = app_game_world(g);
     app_game_set_pad_enabled(g, true);
     app_game_inputs_t p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, true, false);
-    app_game_set_inputs(g, &p);                        /* Starts the run. */
+    pad_tick(g, &p);                                   /* Starts the run. */
     CHECK(w->phase == APP_GAME_PHASE_PLAY && !w->airborne);
-    app_game_set_inputs(g, &p);                        /* A again: jump. */
+    pad_tick(g, &p);                                   /* A again: jump. */
     CHECK(w->airborne);
     app_game_destroy(&g);
     return 0;
@@ -422,8 +434,7 @@ static void start_with_seed(app_game_handle_t *g, uint32_t seed)
     app_game_config_t config = CONFIG;
     config.seed = seed;
     app_game_create(&config, g);
-    app_game_set_pointer(*g, 240, 420, true);
-    app_game_set_pointer(*g, 240, 420, false);
+    tap_to_start(*g);
 }
 
 /* Steer around pines onto the next ramp; true once it launches the skier. */
@@ -512,15 +523,15 @@ static int test_spin_lands_for_bonus(void)
     const app_game_world_t *w = app_game_world(g);
     CHECK(ride_to_ramp(g, 30 * 60));
     const uint32_t score = w->score;
-    app_game_jump(g);                                  /* In a ramp jump, JUMP spins. */
+    jump(g);                                  /* In a ramp jump, JUMP spins (one tick in). */
     CHECK(w->spinning && w->airborne);
-    for (int t = 0; t < 9; ++t) {
+    for (int t = 0; t < 8; ++t) {
         app_game_set_pointer(g, (int32_t)autopilot_x(w), 300, true);
         app_game_update(g);
     }
     CHECK(w->spinning && w->spin_angle > 170.0f && w->spin_angle < 190.0f);
-    app_game_jump(g);                                  /* Already spinning: no change. */
-    for (int t = 0; t < 9; ++t) {
+    jump(g);                                  /* Already spinning: no change. */
+    for (int t = 0; t < 8; ++t) {
         app_game_set_pointer(g, (int32_t)autopilot_x(w), 300, true);
         app_game_update(g);
     }
@@ -529,8 +540,30 @@ static int test_spin_lands_for_bonus(void)
     CHECK(w->headline[0] == '3' && w->headline[3] == '!');
     fly_safely(g);
     CHECK(w->phase == APP_GAME_PHASE_PLAY && !w->airborne);
-    app_game_jump(g);                                  /* Back on the ground: a small jump, no spin. */
+    jump(g);                                  /* Back on the ground: a small jump, no spin. */
     CHECK(w->airborne && !w->spinning && !w->ramp_air);
+    app_game_destroy(&g);
+    return 0;
+}
+
+/* Tandem: off a ramp, P2's A spins and P1's A does nothing. */
+static int test_p2_spins_off_ramp(void)
+{
+    app_game_handle_t g = NULL;
+    start_with_seed(&g, CONFIG.seed);
+    const app_game_world_t *w = app_game_world(g);
+    app_game_set_pad_enabled(g, true);
+    app_game_inputs_t in = {.radio = APP_GAME_RADIO_LISTENING};
+    in.pad[0].status = in.pad[1].status = APP_GAME_SLOT_CONNECTED;
+    app_game_set_inputs(g, &in);
+    CHECK(ride_to_ramp(g, 30 * 60));
+    in.pad[0].a_pressed = true;
+    pad_tick(g, &in);
+    CHECK(w->ramp_air && !w->spinning);
+    in.pad[0].a_pressed = false;
+    in.pad[1].a_pressed = true;
+    pad_tick(g, &in);
+    CHECK(w->spinning && w->jumps == 1U);
     app_game_destroy(&g);
     return 0;
 }
@@ -547,7 +580,7 @@ static int test_land_mid_spin_crashes(void)
     }
     CHECK(w->airborne && w->phase == APP_GAME_PHASE_PLAY);
     const uint32_t score = w->score;
-    app_game_jump(g);
+    jump(g);
     CHECK(w->spinning);
     fly_safely(g);
     CHECK(w->phase == APP_GAME_PHASE_CRASH && w->spins == 0U && w->score == score);
@@ -613,7 +646,7 @@ static int test_jump_over_skier(void)
         bool ok = false;
         if (npc && npc->pos.y - w->skier.y > 10.0f) {
             const uint32_t score = w->score;
-            app_game_jump(g);
+            jump(g);
             for (int t = 0; t < 18 && w->phase == APP_GAME_PHASE_PLAY; ++t) {
                 app_game_set_pointer(g, (int32_t)npc->pos.x, 300, true);
                 app_game_update(g);
@@ -684,7 +717,7 @@ static int test_jump_over_dog(void)
         bool ok = false;
         if (dog && dog->pos.y - w->skier.y > 20.0f) {
             const uint32_t score = w->score;
-            app_game_jump(g);
+            jump(g);
             for (int t = 0; t < 18 && w->phase == APP_GAME_PHASE_PLAY && !dog->passed; ++t) {
                 app_game_set_pointer(g, (int32_t)dog->pos.x, 300, true);
                 app_game_update(g);
@@ -743,10 +776,9 @@ static int test_gates_stay_clear(void)
 
 int main(void)
 {
-    if (test_gates_score() || test_tree_crash_then_over() || test_tilt_and_pause() || test_joystick() ||
-            test_second_slot_ignored() || test_pause_during_crash() || test_jump_over_pine() ||
+    if (test_gates_score() || test_tree_crash_then_over() || test_tilt_and_pause() || test_joystick() || test_pause_during_crash() || test_jump_over_pine() ||
             test_land_on_pine_crashes() || test_steer_and_jump_two_fingers() || test_pad_a_jumps() ||
-            test_ramp_launches_big_jump() || test_ramp_jump_clears_pine() || test_spin_lands_for_bonus() ||
+            test_ramp_launches_big_jump() || test_ramp_jump_clears_pine() || test_spin_lands_for_bonus() || test_p2_spins_off_ramp() ||
             test_land_mid_spin_crashes() || test_skier_collision_crashes() || test_jump_over_skier() ||
             test_dog_stumble() || test_jump_over_dog() || test_gates_stay_clear()) {
         return 1;

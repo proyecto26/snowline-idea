@@ -124,6 +124,24 @@
 #define SPIN_TICKS           18      /* 0.6 s for a full turn. */
 #define SPIN_POINTS          25U
 
+/* Presses that act on the next tick, whatever reported them. */
+enum {
+    PRESS_START = 1U << 0,       /* Tap on the title or game over card. */
+    PRESS_PAUSE = 1U << 1,       /* HUD pause button. */
+    PRESS_RESUME = 1U << 2,      /* Pause menu RESUME. */
+    PRESS_QUIT = 1U << 3,        /* Pause menu QUIT TO MENU. */
+    PRESS_JUMP = 1U << 4,        /* JUMP button or Space. */
+    PRESS_TOGGLE = 1U << 5,      /* Engine pause key: pause or resume. */
+};
+
+/* One joystick slot as the model keeps it between samples. */
+typedef struct {
+    float x;                     /* Stick, while connected. */
+    bool stick_live;             /* The stick left the dead zone since the slot connected. */
+    bool a_pressed, start_pressed;   /* Waiting for the next tick. */
+    uint32_t silent_ticks;       /* Samples since it was last connected. */
+} pad_slot_t;
+
 struct app_game {
     app_game_config_t config;
     app_game_world_t world;
@@ -153,7 +171,8 @@ struct app_game {
     int32_t crash_ms;
     float tilt_x, tilt_y;        /* Latest sample, g. */
     float tilt_zero_x;
-    float pad_x;                 /* P1's stick while connected. */
+    uint8_t presses;             /* PRESS_* flags waiting for the next tick. */
+    pad_slot_t pad[APP_GAME_MAX_PADS];
 };
 
 static uint32_t rng_next(app_game_handle_t g)
@@ -327,6 +346,7 @@ static void start_run(app_game_handle_t g)
     w->spinning = false;
     w->spin_angle = 0.0f;
     w->spins = 0;
+    w->jumps = 0;
     w->stumbling = false;
     w->wobble = 0.0f;
     w->avalanche = APP_GAME_AVALANCHE_NONE;
@@ -353,6 +373,20 @@ static float tilt_axis(float offset_g)
     return offset_g < 0.0f ? -scaled : scaled;
 }
 
+/* The slot whose stick steers now, or -1: it holds the steering role, is
+ * connected and its stick has moved, so a joystick used only for buttons
+ * leaves steering to tilt. */
+static int steering_stick(app_game_handle_t g)
+{
+    const app_game_world_t *w = &g->world;
+    for (int i = 0; w->pad_enabled && i < APP_GAME_MAX_PADS; ++i) {
+        if ((w->role[i] & APP_GAME_ROLE_STEER) && w->slot[i] == APP_GAME_SLOT_CONNECTED && g->pad[i].stick_live) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 static void steer_skier(app_game_handle_t g)
 {
     app_game_world_t *w = &g->world;
@@ -364,13 +398,14 @@ static void steer_skier(app_game_handle_t g)
         }
     }
     const bool touching = steer >= 0;
-    const bool pad = w->pad_enabled && w->slot[0] == APP_GAME_SLOT_CONNECTED;
+    const int stick = steering_stick(g);
     if (touching) {
         g->target_x = (float)g->touch[steer].x;
     }
-    if (!touching && pad) {
+    if (!touching && stick >= 0) {
         /* Joystick: the stick sets a target speed, like tilt. */
-        const float x = fabsf(g->pad_x) < PAD_DEADZONE ? 0.0f : clampf(g->pad_x, -1.0f, 1.0f);
+        const float raw = g->pad[stick].x;
+        const float x = fabsf(raw) < PAD_DEADZONE ? 0.0f : clampf(raw, -1.0f, 1.0f);
         g->skier_vx += (SKIER_MAX_SPEED * x - g->skier_vx) * TILT_RESPONSE * g->dt;
         g->target_x = w->skier.x;
     } else if (!touching && w->tilt_enabled) {
@@ -846,6 +881,30 @@ void app_game_destroy(app_game_handle_t *handle)
     }
 }
 
+/* A slot still counts for its role while connected or silent for at most
+ * APP_GAME_ROLE_FALLBACK_MS, so a short dropout doesn't hand the role over. */
+static bool slot_present(app_game_handle_t g, int i)
+{
+    const app_game_slot_status_t status = g->world.slot[i];
+    return status == APP_GAME_SLOT_CONNECTED ||
+           (status == APP_GAME_SLOT_RESERVED && g->pad[i].silent_ticks <= ms_to_ticks(g, APP_GAME_ROLE_FALLBACK_MS));
+}
+
+/* Tandem: P1 steers, P2 jumps. Whoever is present covers a missing partner. */
+static void assign_roles(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    memset(w->role, 0, sizeof(w->role));
+    if (!w->pad_enabled) {
+        return;
+    }
+    const bool p1 = slot_present(g, 0), p2 = slot_present(g, 1);
+    if (p1 || p2) {
+        w->role[p1 ? 0 : 1] |= APP_GAME_ROLE_STEER;
+        w->role[p2 ? 1 : 0] |= APP_GAME_ROLE_JUMP;
+    }
+}
+
 void app_game_reset(app_game_handle_t game)
 {
     if (!game) {
@@ -868,6 +927,11 @@ void app_game_reset(app_game_handle_t game)
     w->skier.x = (float)game->config.width * 0.5f;
     w->skier.y = SKIER_Y;
     game->rng = game->config.seed ? game->config.seed : 0x2545F491U;
+    game->presses = 0;
+    for (int i = 0; i < APP_GAME_MAX_PADS; ++i) {
+        game->pad[i].a_pressed = game->pad[i].start_pressed = false;
+    }
+    assign_roles(game);
     latch_all(game);
 }
 
@@ -889,17 +953,13 @@ static void handle_pause_menu(app_game_handle_t game, int32_t x, int32_t y)
 {
     const int32_t bx = APP_GAME_MENU_BUTTON_X, bw = APP_GAME_MENU_BUTTON_W, bh = APP_GAME_MENU_BUTTON_H;
     if (inside(x, y, bx, APP_GAME_MENU_RESUME_Y, bw, bh)) {
-        game->tilt_zero_x = game->tilt_x;
-        game->world.paused = false;
+        game->presses |= PRESS_RESUME;
     } else if (inside(x, y, bx, APP_GAME_MENU_TILT_Y, bw, bh)) {
         game->world.tilt_enabled = !game->world.tilt_enabled;
     } else if (inside(x, y, bx, APP_GAME_MENU_PAD_Y, bw, bh)) {
         app_game_set_pad_enabled(game, !game->world.pad_enabled);
     } else if (inside(x, y, bx, APP_GAME_MENU_QUIT_Y, bw, bh)) {
-        if (game->world.score > game->world.best) {
-            game->world.best = game->world.score;
-        }
-        app_game_reset(game);
+        game->presses |= PRESS_QUIT;
     }
 }
 
@@ -925,18 +985,18 @@ static bool handle_press(app_game_handle_t game, int32_t x, int32_t y)
                           APP_GAME_TILT_BUTTON_W, APP_GAME_TILT_BUTTON_H)) {
             app_game_set_pad_enabled(game, !w->pad_enabled);
         } else {
-            start_run(game);
+            game->presses |= PRESS_START;
             return false;                /* The starting finger may steer right away. */
         }
         return true;
     }
     if (inside(x, y, APP_GAME_PAUSE_BUTTON_X, APP_GAME_PAUSE_BUTTON_Y,
                APP_GAME_PAUSE_BUTTON_W, APP_GAME_PAUSE_BUTTON_H)) {
-        w->paused = true;
+        game->presses |= PRESS_PAUSE;
         return true;
     }
     if (w->phase == APP_GAME_PHASE_PLAY && on_jump_button(x, y)) {
-        app_game_jump(game);
+        game->presses |= PRESS_JUMP;
         return true;
     }
     return false;
@@ -985,9 +1045,14 @@ void app_game_set_pointer(app_game_handle_t game, int32_t x, int32_t y, bool pre
 
 void app_game_jump(app_game_handle_t game)
 {
-    if (!game || game->world.paused || game->world.phase != APP_GAME_PHASE_PLAY) {
-        return;
+    if (game) {
+        game->presses |= PRESS_JUMP;
     }
+}
+
+/* The one JUMP action of a tick: what it does depends on the skier's state. */
+static void jump_now(app_game_handle_t game)
+{
     app_game_world_t *w = &game->world;
     if (w->rescue == APP_GAME_RESCUE_WAVE) {
         /* Off the wave: the front falls back a little and the chase goes on. */
@@ -1002,7 +1067,10 @@ void app_game_jump(app_game_handle_t game)
         game->spin_ticks = SPIN_TICKS;
         w->spinning = true;
         w->spin_angle = 0.0f;
+    } else {
+        return;                          /* Already in the air: nothing to do. */
     }
+    ++w->jumps;
 }
 
 void app_game_set_tilt(app_game_handle_t game, float x_g, float y_g)
@@ -1029,26 +1097,9 @@ void app_game_set_pad_enabled(app_game_handle_t game, bool enabled)
     if (!enabled) {
         game->world.radio = APP_GAME_RADIO_OFF;
         memset(game->world.slot, 0, sizeof(game->world.slot));
-        game->pad_x = 0.0f;
+        memset(game->pad, 0, sizeof(game->pad));
     }
-}
-
-/* A: start a run from the title or game-over card, or resume from pause.
- * START: pause or resume while a run is on screen. Buttons act on press. */
-static void pad_buttons(app_game_handle_t game, bool a_pressed, bool start_pressed)
-{
-    app_game_world_t *w = &game->world;
-    const bool in_run = w->phase == APP_GAME_PHASE_PLAY || w->phase == APP_GAME_PHASE_CRASH;
-    if (w->paused && (a_pressed || start_pressed)) {
-        game->tilt_zero_x = game->tilt_x;
-        w->paused = false;
-    } else if (start_pressed && in_run) {
-        w->paused = true;
-    } else if (a_pressed && (w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER)) {
-        start_run(game);
-    } else if (a_pressed && w->phase == APP_GAME_PHASE_PLAY) {
-        app_game_jump(game);
-    }
+    assign_roles(game);
 }
 
 void app_game_set_inputs(app_game_handle_t game, const app_game_inputs_t *inputs)
@@ -1059,21 +1110,91 @@ void app_game_set_inputs(app_game_handle_t game, const app_game_inputs_t *inputs
     app_game_world_t *w = &game->world;
     w->radio = inputs->radio;
     for (int i = 0; i < APP_GAME_MAX_PADS; ++i) {
-        w->slot[i] = inputs->pad[i].status;
+        const app_game_pad_t *in = &inputs->pad[i];
+        pad_slot_t *pad = &game->pad[i];
+        w->slot[i] = in->status;
+        if (in->status != APP_GAME_SLOT_CONNECTED) {
+            pad->x = 0.0f;
+            pad->stick_live = false;     /* A returning joystick claims steering again by moving. */
+            pad->silent_ticks += pad->silent_ticks < UINT32_MAX ? 1U : 0U;
+            continue;
+        }
+        pad->x = in->x;
+        pad->stick_live = pad->stick_live || fabsf(in->x) >= PAD_DEADZONE;
+        pad->silent_ticks = 0;
+        /* The receiver reports each press once, also across a reconnect, so
+         * presses need no edge tracking here; they wait for the next tick. */
+        pad->a_pressed = pad->a_pressed || in->a_pressed;
+        pad->start_pressed = pad->start_pressed || in->start_pressed;
     }
-    /* P1 plays alone, as with a single joystick. The receiver reports each
-     * press once, also across a reconnect, so presses need no edge tracking. */
-    const app_game_pad_t *p1 = &inputs->pad[0];
-    const bool connected = p1->status == APP_GAME_SLOT_CONNECTED;
-    game->pad_x = connected ? p1->x : 0.0f;
-    if (connected) {
-        pad_buttons(game, p1->a_pressed, p1->start_pressed);
+    assign_roles(game);
+}
+
+static void resume(app_game_handle_t g)
+{
+    g->tilt_zero_x = g->tilt_x;          /* Re-level to however the board is held now. */
+    g->world.paused = false;
+}
+
+static void quit_to_title(app_game_handle_t g)
+{
+    if (g->world.score > g->world.best) {
+        g->world.best = g->world.score;
+    }
+    app_game_reset(g);
+}
+
+/* Act on every press since the previous tick at once, against the phase at
+ * the start of this tick, so the order the presses arrived in never matters:
+ * - paused: QUIT, else any resume (RESUME, START, the pause key or any A);
+ * - title or game over: any A or a tap starts a run;
+ * - in a run: START or the pause button pauses, else one JUMP action.
+ * A press that starts, pauses or resumes is used up and never also jumps. */
+static void resolve_presses(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    const uint8_t touch = g->presses;
+    bool any_a = false, any_start = false, jump_a = false;
+    for (int i = 0; i < APP_GAME_MAX_PADS; ++i) {
+        pad_slot_t *pad = &g->pad[i];
+        any_a = any_a || pad->a_pressed;
+        any_start = any_start || pad->start_pressed;
+        jump_a = jump_a || (pad->a_pressed && (w->role[i] & APP_GAME_ROLE_JUMP));
+        pad->a_pressed = pad->start_pressed = false;
+    }
+    g->presses = 0;
+    const bool toggle = any_start || (touch & PRESS_TOGGLE);
+    if (w->paused) {
+        if (touch & PRESS_QUIT) {
+            quit_to_title(g);
+        } else if (toggle || any_a || (touch & PRESS_RESUME)) {
+            resume(g);
+        }
+    } else if (w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER) {
+        if (any_a || (touch & PRESS_START)) {
+            start_run(g);
+        }
+    } else if (toggle || (touch & PRESS_PAUSE)) {
+        w->paused = true;                /* PLAY or CRASH. */
+    } else if (w->phase == APP_GAME_PHASE_PLAY && (jump_a || (touch & PRESS_JUMP))) {
+        jump_now(g);
+    }
+}
+
+void app_game_toggle_pause(app_game_handle_t game)
+{
+    if (game) {
+        game->presses |= PRESS_TOGGLE;
     }
 }
 
 void app_game_update(app_game_handle_t game)
 {
-    if (!game || game->world.paused) {
+    if (!game) {
+        return;
+    }
+    resolve_presses(game);
+    if (game->world.paused) {
         return;
     }
     app_game_world_t *w = &game->world;

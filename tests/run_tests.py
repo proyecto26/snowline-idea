@@ -26,6 +26,7 @@ CFLAGS = ["-std=c11", "-Wall", "-Wextra", "-Werror"]
 UNIT_TESTS = [
     ("model_test", ["-Icomponents/app_game/include", "tests/model_test.c", "components/app_game/app_game.c"]),
     ("avalanche_test", ["-Icomponents/app_game/include", "tests/avalanche_test.c"]),
+    ("tandem_test", ["-Icomponents/app_game/include", "tests/tandem_test.c", "components/app_game/app_game.c"]),
     ("pad_input_test", ["tests/pad_input_test.c", "components/pad_rx/pad_rx_core.c",
                         "components/app_pad/pad_packet.c", "components/app_game_runtime/pad_input.c",
                         "components/app_game/app_game.c"]),

@@ -18,7 +18,15 @@ static app_game_handle_t empty_run(void)
     app_game_create(&CONFIG, &g);
     app_game_set_pointer(g, 240, 420, true);
     app_game_set_pointer(g, 240, 420, false);
+    resolve_presses(g);                  /* Start now, before a case sets anything up. */
     return g;
+}
+
+/* Presses act at the start of a tick; these cases act on them right away. */
+static void press_jump(app_game_handle_t g)
+{
+    app_game_jump(g);
+    resolve_presses(g);
 }
 
 static void tick(app_game_handle_t g)
@@ -204,7 +212,7 @@ static int test_surf_rescue(void)
     const uint32_t score = w->score;
     crash_in_chase(g);
     CHECK(w->rescue == APP_GAME_RESCUE_TUMBLE && w->phase == APP_GAME_PHASE_PLAY);
-    app_game_jump(g);                                  /* Too early: still tumbling. */
+    press_jump(g);                                  /* Too early: still tumbling. */
     CHECK(w->rescue == APP_GAME_RESCUE_TUMBLE && !w->airborne);
     int t = 0;                                         /* Ticks after the crash tick. */
     while (w->rescue == APP_GAME_RESCUE_TUMBLE && t < 100) {
@@ -216,7 +224,7 @@ static int test_surf_rescue(void)
     for (int i = 0; i < HZ / 2; ++i) {
         tick(g);
     }
-    app_game_jump(g);
+    press_jump(g);
     CHECK(w->rescue == APP_GAME_RESCUE_NONE && w->airborne && w->phase == APP_GAME_PHASE_PLAY);
     CHECK(w->avalanche == APP_GAME_AVALANCHE_CHASE && w->score == score);
     CHECK(fabsf(w->avalanche_y - (w->skier.y - AVAL_REACH - RESCUE_PUSHBACK)) < 0.1f);
@@ -256,7 +264,7 @@ static int test_rescue_once_per_avalanche(void)
     while (w->rescue != APP_GAME_RESCUE_WAVE) {
         tick(g);
     }
-    app_game_jump(g);
+    press_jump(g);
     while (w->avalanche == APP_GAME_AVALANCHE_CHASE) {
         boosted_tick(g);
     }
@@ -294,6 +302,7 @@ static int test_pause_freezes_and_quit_clears(void)
     const uint32_t left = g->survive_ticks;
     app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, true);
     app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, false);
+    resolve_presses(g);
     CHECK(w->paused);
     for (int i = 0; i < HZ * 10; ++i) {
         tick(g);
@@ -301,9 +310,11 @@ static int test_pause_freezes_and_quit_clears(void)
     CHECK(w->avalanche_y == y && g->survive_ticks == left && w->avalanche == APP_GAME_AVALANCHE_CHASE);
     app_game_set_pointer(g, 240, APP_GAME_MENU_QUIT_Y + 10, true);
     app_game_set_pointer(g, 240, APP_GAME_MENU_QUIT_Y + 10, false);
+    resolve_presses(g);
     CHECK(w->phase == APP_GAME_PHASE_MENU && w->avalanche == APP_GAME_AVALANCHE_NONE && w->avalanche_y == 0.0f);
     app_game_set_pointer(g, 240, 420, true);           /* A new run counts 40 s again. */
     app_game_set_pointer(g, 240, 420, false);
+    resolve_presses(g);
     CHECK(w->avalanches == 0U && g->aval_ticks == 40U * HZ);
     app_game_destroy(&g);
     return 0;

@@ -62,7 +62,9 @@ The angle you hold the board at when a run starts counts as level, and about 20�
 
 ### Virtual Joystick
 
-Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) Idea on a second ESP-Mosaico and turn **PAD** on. Press **A** on the joystick while the title, pause or game over card is up to join; that press only joins. The title screen shows the link status and a dot next to the pause button turns green while the joystick is connected. The stick steers, **A** starts a run, resumes or jumps, and **START** pauses or resumes. A finger wins over the joystick, and the joystick wins over tilt. The radio only starts when PAD is first turned on. A joystick that reboots gets its place back within 10 s, and holding **SELECT** for 1 s on a card leaves.
+Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) Idea on a second ESP-Mosaico and turn **PAD** on. Press **A** on the joystick while the title, pause or game over card is up to join; that press only joins. The title screen shows the link status and a dot next to the pause button turns green while the joystick is connected. The stick steers, **A** starts a run, resumes or jumps, and **START** pauses or resumes. A finger wins over the joystick, and the joystick wins over tilt once its stick has moved, so pressing only buttons leaves tilt steering. The radio only starts when PAD is first turned on. A joystick that reboots gets its place back within 10 s, and holding **SELECT** for 1 s on a card leaves.
+
+A second joystick that joins becomes P2 and plays in tandem: P1 steers and P2's **A** jumps and spins. Either joystick's **A** starts a run or resumes, and either **START** pauses. If P2 is silent for more than 1 s during a run, P1's **A** jumps until P2 is back; if P1 is, P2's stick steers. All presses of one tick (touch, Space, both joysticks) are handled together: a press that starts, pauses or resumes doesn't also jump, pause toggles once however many START presses arrive, and a touch JUMP plus an **A** in the same tick are one jump.
 
 ### Rules
 
@@ -98,6 +100,9 @@ mkdir -p build-test && cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_game/i
 # Avalanche chase and surf rescue: timing, precedence, rescue and pause (white-box, builds the rules in)
 cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_game/include \
    tests/avalanche_test.c -lm -o build-test/avalanche_test && build-test/avalanche_test
+# Two joysticks in tandem: roles, P1 or P2 dropping out, presses from several sources in one tick
+cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_game/include \
+   tests/tandem_test.c components/app_game/app_game.c -lm -o build-test/tandem_test && build-test/tandem_test
 # Joystick path into the game: the vendored receiver core with several joysticks, mapped to model input
 cc -std=c11 -Wall -Wextra -Werror tests/pad_input_test.c components/pad_rx/pad_rx_core.c \
    components/app_pad/pad_packet.c components/app_game_runtime/pad_input.c components/app_game/app_game.c \
@@ -159,6 +164,7 @@ snowline/
 ├── tests/
 │   ├── model_test.c               # Host unit tests for the rules
 │   ├── avalanche_test.c           # White-box tests for the avalanche chase
+│   ├── tandem_test.c              # Two joysticks: roles, dropouts, presses in one tick
 │   ├── pad_input_test.c           # Vendored receiver core plus pad_input.c, several joysticks
 │   ├── pad_packet_test.c          # Joystick packet decoder
 │   ├── run_tests.py               # All of the above plus the replays and their end states
