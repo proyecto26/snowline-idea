@@ -1,75 +1,136 @@
-# snowline
+# Snowline
 
-A minimal Raylib Lite game: the first frame is an empty black canvas. No example
-gameplay, atlas, sounds, asset generation pipeline or game resource partition is
-included. The shared native launcher presents the RGB565 frame through the selected
-ESP-Mosaico Board and supplies touch, Iris and first-frame health handling.
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![ESP-Mosaico](https://img.shields.io/badge/ESP--Mosaico-Idea-blueviolet)](https://mosaico.ai)
+[![Raylib Lite](https://img.shields.io/badge/Raylib_Lite-0.1.1-blue)](https://components.espressif.com/components/espressif2022/raylib-lite-engine)
+[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-6.2-red)](https://github.com/espressif/esp-idf)
+[![Language: C](https://img.shields.io/badge/Language-C11-brightgreen)](#project-structure)
+
+<p align="center">
+  <img src="docs/snowline.gif" alt="Snowline gameplay: the skier weaves between pine trees and passes a red and blue gate" width="360">
+</p>
+
+**A downhill slalom game for the ESP-Mosaico.** The slope scrolls up the 480×480 touch screen while you steer a skier between pairs of flags and around the pines. Drag with a finger or tilt the board, score 10 for every gate, and the slope gets faster after each one. Hit a tree and the skis fly off.
+
+Everything is drawn with vector primitives at runtime, so the game ships no texture or font assets. Rules and drawing are plain C shared by the device firmware and the Host simulator.
+
+---
+
+## Quick Start
+
+### Requirements
+
+- An [ESP-Mosaico](https://mosaico.ai) board with Vibe Mode installed.
+- The esp-mosaico-vibe workspace with its utils and BSP submodules and ESP-IDF at the workspace's pinned commit. The project's CMake and quality hooks reference the workspace by relative path, so it has to live at `projects/snowline`.
+- A host C compiler and Pillow for the simulator.
+
+### Install
 
 From the workspace root:
 
-```sh
+```bash
+git clone https://github.com/proyecto26/snowline-idea.git projects/snowline
+
+# Play it in the browser simulator
 python mosaico.py game sim --project projects/snowline
-python mosaico.py game sim --project projects/snowline --headless --frames 120
-python mosaico.py game build --project projects/snowline
-python mosaico.py iris system-update --project projects/snowline
+
+# Build the System Update bundle and install it on the board
+python mosaico.py game build --project projects/snowline --target iris
+cd projects/snowline
+python ../../mosaico.py iris system-update --bundle <path printed by the build>
 ```
 
-Run `python mosaico.py recover` before first installation on a blank or unverified
-device. New applications, changed layouts or external resources use
-`iris system-update`. The immutable Vibe Mode partitions and OTA routing are
-already configured; the engine starts Iris and accepts the image after its first
-frame. USB High-Speed remains owned by Iris. Physical input/display behavior
-still requires device validation after Host checks.
+On a blank or unverified board run `python mosaico.py recover` first.
 
-To add an Iris UART link, run from the generated project directory with ESP-IDF
-activated:
+---
 
-```sh
-idf.py -B build-uart -D SDKCONFIG_DEFAULTS=sdkconfig.uart.defaults build
+## How to Play
+
+| Action | Control |
+|:-------|:--------|
+| Start a run | Tap **TAP TO SKI** |
+| Steer | Drag a finger left or right, or tilt the board |
+| Turn tilt on or off | **TILT** button on the title screen or in the pause menu |
+| Pause | Pause button at the top right |
+| Resume | **RESUME**, which also re-levels tilt to how you hold the board |
+
+The angle you hold the board at when a run starts counts as level, and about 20° of tilt reaches full speed. A finger on the screen always overrides tilt.
+
+### Rules
+
+- Pass between the red and the blue flag of a gate for 10 points.
+- A gate appears after every 20 objects, and the slope speeds up a little after each one.
+- Snow bumps are scenery. Trees end the run.
+- The best score is kept until the board restarts.
+
+---
+
+## Tests
+
+```bash
+# Rules: gate scoring with an autopilot, crash flow, tilt and pause
+cd projects/snowline
+mkdir -p build-test && cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_game/include \
+   tests/model_test.c components/app_game/app_game.c -lm -o build-test/model_test && build-test/model_test
+
+# Recorded replays in the Host simulator (from the workspace root)
+python mosaico.py game sim --project projects/snowline --headless --frames 2400 \
+    --scenario projects/snowline/tests/weave_and_crash.json
+python mosaico.py game sim --project projects/snowline --headless --frames 240 \
+    --scenario projects/snowline/tests/tilt_and_pause.json
 ```
 
-For USB Serial/JTAG, replace `uart` with `usj` in the build directory and overlay
-filename. The game CMake helper loads its base defaults before the selected
-overlay. These optional overlays retain the default transports. UART uses the
-UART0 console pins at 115200 baud. Separate build directories keep each generated
-`sdkconfig` independent; changing defaults does not override an existing config.
+The RNG uses a fixed seed, so the same inputs always produce the same run.
 
-- `components/app_game`: pure C state and gameplay rules, no graphics dependency.
-- `components/app_game_runtime`: Engine input/lifecycle adapter, rendering and JSON.
-- `components/app_game_runtime/private/game_config.h`: identity, pixel dimensions
-  and tick frequency; never included by another component.
-- `main/game_entry.c`: selects the adapter for the unchanged Engine module ABI.
-- `game.sim.json`: explicit list of the same sources used by the Host module.
+---
 
-Dependencies flow `main -> app_game_runtime -> app_game`, with the Engine as a
-platform dependency of the runtime. The model never depends on its caller or on
-rendering. Public headers live under each component's `include/`; internal state
-and configuration stay private. Component READMEs document contracts and usage.
+## Project Structure
 
-Keep new application components cohesive and prefixed `app_`; keep dependencies
-acyclic and entry points limited to composition/startup. Exchange handles and
-value snapshots, never extern business globals or private structures. Keep public
-API comments within three lines; put detailed contracts in the component README
-and document units/ranges beside fields. Add an
-abstraction only when a concrete independent responsibility requires it.
-Third-party code retains upstream names. Pins and workspace overrides live in
-`main/idf_component.yml` and the root CMake configuration. Apply local patches in
-a dedicated dependency checkout selected by `override_path`; never edit
-`managed_components/` in place. The prefix hook checks naming;
-code review and behavior tests establish architectural and API correctness.
+```
+snowline/
+├── components/
+│   ├── app_game/                  # Rules: pure C, no Engine or display dependency
+│   │   ├── include/app_game.h     # Public API and read-only world view
+│   │   └── app_game.c
+│   └── app_game_runtime/          # Engine adapter: input, IMU, state JSON
+│       ├── app_game_runtime.c
+│       └── game_view.c            # Vector drawing of the slope, skier and menus
+├── main/game_entry.c              # Selects the game module for the Engine
+├── tests/
+│   ├── model_test.c               # Host unit tests for the rules
+│   ├── weave_and_crash.json       # Simulator replay
+│   └── tilt_and_pause.json        # Simulator replay
+├── docs/snowline.gif
+├── game.sim.json                  # Sources shared by the Host simulator and firmware
+├── LICENSE
+└── README.md
+```
 
-Git, editor and hook entry files stay at the root; format rules, project policy
-and hook setup instructions live in `tools/quality/`.
+---
 
-Host state exposes `phase`, `tick`, `pointer_x`, `pointer_y`, `pointer_down` and
-`state_hash` for automation. Touch/pointer input records coordinates without
-drawing a cursor. Pause/resume/reset are wired for Host controls and replay;
-there are no gameplay keyboard bindings yet. Add each new input behavior to the
-shared model and map it from the device and Host adapters.
+## 💜 Sponsors
 
-Host needs a C compiler and Pillow, and uses the same C renderer as firmware.
-Firmware needs the pinned workspace ESP-IDF and initialized BSP and utils.
-The CLI downloads the pinned Engine tools and Registry runtime on demand, and
-prepares missing Board Manager code before compiling; no manual `idf.py bmgr`
-step is needed. Existing product Board configurations are checked and preserved.
-Before using any other Raylib API, check the engine's supported public headers.
+This project is free and open source. Sponsors help keep it maintained and growing.
+
+[**Become a Sponsor**](https://github.com/sponsors/proyecto26) | [Sponsorship Program](https://proyecto26.com/sponsors/)
+
+## 🤝 Contribution
+
+When contributing to this repository, please first discuss the change you wish to make via issue,
+email, or any other method with the owners of this repository before making a change.
+
+Contributions are what make the open-source community such an amazing place to learn, inspire, and create. Any contributions you make are **greatly appreciated** ❤️.
+
+You can learn more about how you can contribute to this project in the [contribution guide](https://github.com/proyecto26/.github/blob/master/CONTRIBUTING.md).
+
+## ⚖️ License
+
+This repository is available under the [MIT License](./LICENSE). Files generated from the ESP-Mosaico game template keep their `SPDX-License-Identifier: Apache-2.0` headers.
+
+## Happy vibe coding 💯
+
+Made with ❤️ by [Proyecto 26](https://proyecto26.com) - Changing the world with small contributions.
+
+One hand can accomplish great things, but many can take you into space and beyond! 🌌
+
+Together we do more, together we are more ❤️ <img width="150px" src="https://avatars0.githubusercontent.com/u/28855608?s=200&v=4" align="right">
