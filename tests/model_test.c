@@ -38,8 +38,8 @@ static int test_gates_score(void)
 {
     app_game_handle_t g = NULL;
     CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
-    app_game_set_pointer(g, 240, 300, true);
-    app_game_set_pointer(g, 240, 300, false);
+    app_game_set_pointer(g, 240, 420, true);   /* Below the title's TILT button. */
+    app_game_set_pointer(g, 240, 420, false);
     const app_game_world_t *w = app_game_world(g);
     CHECK(w->phase == APP_GAME_PHASE_PLAY);
     for (int t = 0; t < 30 * 90 && w->phase == APP_GAME_PHASE_PLAY; ++t) {
@@ -59,8 +59,8 @@ static int test_tree_crash_then_over(void)
 {
     app_game_handle_t g = NULL;
     CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
-    app_game_set_pointer(g, 240, 300, true);
-    app_game_set_pointer(g, 240, 300, false);
+    app_game_set_pointer(g, 240, 420, true);   /* Below the title's TILT button. */
+    app_game_set_pointer(g, 240, 420, false);
     const app_game_world_t *w = app_game_world(g);
     int t = 0;
     for (; t < 30 * 60 && w->phase == APP_GAME_PHASE_PLAY; ++t) {
@@ -83,15 +83,58 @@ static int test_tree_crash_then_over(void)
     }
     CHECK(w->phase == APP_GAME_PHASE_OVER);
     CHECK(w->skier.y > 40.0f);           /* The wipeout stays on screen. */
-    app_game_set_pointer(g, 240, 300, true);
+    app_game_set_pointer(g, 240, 420, true);
     CHECK(w->phase == APP_GAME_PHASE_PLAY);
+    app_game_destroy(&g);
+    return 0;
+}
+
+static int test_tilt_and_pause(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    CHECK(w->tilt_enabled);
+    app_game_set_tilt(g, 0.10f, 0.0f);                 /* Held at a slant: this is level. */
+    app_game_set_pointer(g, 240, 420, true);
+    app_game_set_pointer(g, 240, 420, false);
+    for (int i = 0; i < 15; ++i) {
+        app_game_update(g);
+    }
+    CHECK(fabsf(w->skier.x - 240.0f) < 1.0f);          /* Calibrated grip does not drift. */
+    app_game_set_tilt(g, 0.45f, 0.0f);                 /* Sensor X is mirrored: skier goes left. */
+    for (int i = 0; i < 15; ++i) {
+        app_game_update(g);
+    }
+    CHECK(w->skier.x < 200.0f);
+    const float x = w->skier.x;
+    app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, true);
+    CHECK(w->paused);
+    const uint32_t tick = w->tick;
+    app_game_update(g);
+    CHECK(w->tick == tick);                            /* Paused world is frozen. */
+    app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, false);
+    app_game_set_pointer(g, 240, APP_GAME_MENU_RESUME_Y + 10, true);   /* Resume re-levels. */
+    CHECK(!w->paused);
+    for (int i = 0; i < 15; ++i) {
+        app_game_update(g);                            /* Finger still on RESUME: must not steer. */
+    }
+    CHECK(w->skier.x <= x + 1.0f && w->skier.x < 200.0f);   /* Never pulled toward x = 240. */
+    app_game_set_pointer(g, 240, APP_GAME_MENU_RESUME_Y + 10, false);
+    app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, true);
+    app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, false);
+    app_game_set_pointer(g, 240, APP_GAME_MENU_TILT_Y + 10, true);
+    CHECK(!w->tilt_enabled);
+    app_game_set_pointer(g, 240, APP_GAME_MENU_TILT_Y + 10, false);
+    app_game_set_pointer(g, 240, APP_GAME_MENU_QUIT_Y + 10, true);
+    CHECK(w->phase == APP_GAME_PHASE_MENU && !w->paused && !w->tilt_enabled);
     app_game_destroy(&g);
     return 0;
 }
 
 int main(void)
 {
-    if (test_gates_score() || test_tree_crash_then_over()) {
+    if (test_gates_score() || test_tree_crash_then_over() || test_tilt_and_pause()) {
         return 1;
     }
     printf("ok\n");

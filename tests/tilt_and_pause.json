@@ -1,0 +1,88 @@
+{
+ "events": [
+  {
+   "frame": 0,
+   "type": "imu",
+   "x": 0.0,
+   "y": 0.0,
+   "z": 1.0
+  },
+  {
+   "frame": 3,
+   "type": "tap",
+   "track_id": 0,
+   "x": 240,
+   "y": 314
+  },
+  {
+   "frame": 6,
+   "type": "tap",
+   "track_id": 0,
+   "x": 240,
+   "y": 314
+  },
+  {
+   "frame": 9,
+   "type": "tap",
+   "track_id": 0,
+   "x": 240,
+   "y": 420
+  },
+  {
+   "frame": 40,
+   "type": "imu",
+   "x": 0.3,
+   "y": 0.0,
+   "z": 0.95
+  },
+  {
+   "frame": 70,
+   "type": "imu",
+   "x": -0.3,
+   "y": 0.0,
+   "z": 0.95
+  },
+  {
+   "frame": 100,
+   "type": "imu",
+   "x": 0.0,
+   "y": 0.0,
+   "z": 1.0
+  },
+  {
+   "frame": 120,
+   "type": "tap",
+   "track_id": 0,
+   "x": 390,
+   "y": 28
+  },
+  {
+   "frame": 140,
+   "type": "tap",
+   "track_id": 0,
+   "x": 240,
+   "y": 258
+  },
+  {
+   "frame": 160,
+   "type": "tap",
+   "track_id": 0,
+   "x": 240,
+   "y": 198
+  },
+  {
+   "frame": 200,
+   "type": "tap",
+   "track_id": 0,
+   "x": 390,
+   "y": 28
+  },
+  {
+   "frame": 220,
+   "type": "tap",
+   "track_id": 0,
+   "x": 240,
+   "y": 318
+  }
+ ]
+}

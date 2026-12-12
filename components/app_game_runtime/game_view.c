@@ -172,26 +172,61 @@ static void draw_hud(const app_game_world_t *w, int width)
     DrawRectangle(0, 0, width, HUD_HEIGHT, Fade(NAVY, 0.9f));
     DrawText(TextFormat("SCORE %lu", (unsigned long)w->score), HUD_INSET_X, 20, 20, TEXT_MAIN);
     DrawText(TextFormat("GATES %lu", (unsigned long)w->gates), 210, 20, 20, TEXT_ACCENT);
+    /* Pause button: two bars in a rounded chip. */
+    const Rectangle chip = {(float)APP_GAME_PAUSE_BUTTON_X, (float)APP_GAME_PAUSE_BUTTON_Y,
+                            (float)APP_GAME_PAUSE_BUTTON_W, (float)APP_GAME_PAUSE_BUTTON_H};
+    DrawRectangleRounded(chip, 0.4f, 8, Fade(TEXT_MAIN, w->paused ? 0.35f : 0.18f));
+    const int bar_x = APP_GAME_PAUSE_BUTTON_X + APP_GAME_PAUSE_BUTTON_W / 2;
+    const int bar_y = APP_GAME_PAUSE_BUTTON_Y + 11;
+    DrawRectangle(bar_x - 9, bar_y, 6, 20, TEXT_MAIN);
+    DrawRectangle(bar_x + 3, bar_y, 6, 20, TEXT_MAIN);
+}
+
+static void draw_menu_button(int y, const char *label, Color fill, Color ink)
+{
+    const Rectangle r = {(float)APP_GAME_MENU_BUTTON_X, (float)y,
+                         (float)APP_GAME_MENU_BUTTON_W, (float)APP_GAME_MENU_BUTTON_H};
+    DrawRectangleRounded(r, 0.5f, 8, fill);
+    DrawText(label, APP_GAME_MENU_BUTTON_X + (APP_GAME_MENU_BUTTON_W - MeasureText(label, 20)) / 2,
+             y + 12, 20, ink);
+}
+
+static void draw_pause_menu(const app_game_world_t *w, int width, int height)
+{
+    DrawRectangle(0, HUD_HEIGHT, width, height - HUD_HEIGHT, SHADE);
+    DrawRectangleRounded((Rectangle){100.0f, 112.0f, 280.0f, 252.0f}, 0.15f, 8, Fade(NAVY, 0.92f));
+    text_centered("PAUSED", 128, 32, TEXT_MAIN, width);
+    draw_menu_button(APP_GAME_MENU_RESUME_Y, "RESUME", TEXT_ACCENT, NAVY);
+    draw_menu_button(APP_GAME_MENU_TILT_Y, w->tilt_enabled ? "TILT: ON" : "TILT: OFF",
+                     Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
+    draw_menu_button(APP_GAME_MENU_QUIT_Y, "QUIT TO MENU", Fade(FLAG_RED, 0.9f), TEXT_MAIN);
 }
 
 static void draw_title_card(const app_game_world_t *w, int width, int height)
 {
     DrawRectangle(0, 0, width, height, Fade(NAVY, 0.15f));
-    DrawRectangleRounded((Rectangle){40.0f, 124.0f, (float)width - 80.0f, 260.0f}, 0.2f, 8, Fade(NAVY, 0.88f));
+    DrawRectangleRounded((Rectangle){40.0f, 124.0f, (float)width - 80.0f, 284.0f}, 0.2f, 8, Fade(NAVY, 0.88f));
+    const Rectangle toggle = {(float)APP_GAME_TILT_BUTTON_X, (float)APP_GAME_TILT_BUTTON_Y,
+                              (float)APP_GAME_TILT_BUTTON_W, (float)APP_GAME_TILT_BUTTON_H};
     const bool over = w->phase == APP_GAME_PHASE_OVER;
     text_centered(over ? "CRASHED!" : "SNOWLINE", 150, 48, over ? FLAG_RED : TEXT_MAIN, width);
     if (over) {
         text_centered(TextFormat("SCORE %lu  GATES %lu", (unsigned long)w->score, (unsigned long)w->gates),
                       216, 24, TEXT_MAIN, width);
     } else {
-        text_centered("Drag to steer the skier.", 214, 20, TEXT_MAIN, width);
+        text_centered(w->tilt_enabled ? "Tilt or drag to steer." : "Drag to steer the skier.", 214, 20,
+                      TEXT_MAIN, width);
         text_centered("Ski between the flags!", 240, 20, TEXT_MAIN, width);
     }
     if (w->best > 0) {
-        text_centered(TextFormat("BEST %lu", (unsigned long)w->best), 276, 20, TEXT_ACCENT, width);
+        text_centered(TextFormat("BEST %lu", (unsigned long)w->best), 266, 20, TEXT_ACCENT, width);
     }
+    DrawRectangleRounded(toggle, 0.5f, 8, w->tilt_enabled ? TEXT_ACCENT : Fade(TEXT_MAIN, 0.25f));
+    const char *label = w->tilt_enabled ? "TILT: ON" : "TILT: OFF";
+    DrawText(label, APP_GAME_TILT_BUTTON_X + (APP_GAME_TILT_BUTTON_W - MeasureText(label, 20)) / 2,
+             APP_GAME_TILT_BUTTON_Y + 8, 20, w->tilt_enabled ? NAVY : TEXT_MAIN);
     if ((w->tick / 15U) % 2U == 0U) {
-        text_centered(over ? "TAP TO SKI AGAIN" : "TAP TO SKI", 340, 24, TEXT_MAIN, width);
+        text_centered(over ? "TAP TO SKI AGAIN" : "TAP TO SKI", 358, 24, TEXT_MAIN, width);
     }
 }
 
@@ -204,10 +239,14 @@ void game_view_draw(const app_game_world_t *w, int width, int height)
     if (w->phase != APP_GAME_PHASE_MENU) {
         draw_actors(w);
     } else {
-        draw_tree(80.0f, 420.0f);
-        draw_tree(410.0f, 440.0f);
-        draw_flag(190.0f, 450.0f, FLAG_RED, true);
-        draw_flag(190.0f + (float)APP_GAME_GATE_WIDTH, 450.0f, FLAG_BLUE, false);
+        /* Title scenery above and below the card. */
+        draw_tree(70.0f, 96.0f);
+        draw_tree(110.0f, 112.0f);
+        draw_tree(404.0f, 100.0f);
+        draw_flag(196.0f, 100.0f, FLAG_RED, true);
+        draw_flag(196.0f + (float)APP_GAME_GATE_WIDTH, 100.0f, FLAG_BLUE, false);
+        draw_tree(96.0f, 468.0f);
+        draw_tree(380.0f, 470.0f);
     }
     if (w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER) {
         draw_title_card(w, width, height);
@@ -215,7 +254,6 @@ void game_view_draw(const app_game_world_t *w, int width, int height)
     }
     draw_hud(w, width);
     if (w->paused) {
-        DrawRectangle(0, 0, width, height, SHADE);
-        text_centered("PAUSED", height / 2 - 20, 40, TEXT_MAIN, width);
+        draw_pause_menu(w, width, height);
     }
 }
