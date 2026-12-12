@@ -11,8 +11,9 @@
 /* Title card and pause panel, centered on the 480 x 480 screen. */
 #define CARD_Y           90
 #define CARD_H           300
-#define PANEL_Y          120
-#define PANEL_H          240
+#define PANEL_Y          90
+#define PANEL_H          300
+#define PAD_DOT_X        346   /* Joystick indicator, left of the pause button. */
 
 static const Color SNOW_TOP    = {238, 245, 252, 255};
 static const Color SNOW_LOW    = {212, 227, 244, 255};
@@ -35,6 +36,7 @@ static const Color NAVY        = {18, 34, 64, 255};
 static const Color TEXT_MAIN   = {255, 255, 255, 255};
 static const Color TEXT_ACCENT = {255, 208, 64, 255};
 static const Color SHADE       = {0, 0, 0, 120};
+static const Color PAD_ON      = {80, 220, 120, 255};
 
 typedef struct {
     float y;
@@ -177,6 +179,10 @@ static void draw_hud(const app_game_world_t *w, int width)
     DrawRectangle(0, 0, width, HUD_HEIGHT, Fade(NAVY, 0.9f));
     DrawText(TextFormat("SCORE %lu", (unsigned long)w->score), HUD_INSET_X, 20, 20, TEXT_MAIN);
     DrawText(TextFormat("GATES %lu", (unsigned long)w->gates), 210, 20, 20, TEXT_ACCENT);
+    if (w->pad_enabled) {
+        const bool connected = w->pad_status == APP_GAME_PAD_CONNECTED;
+        DrawCircle(PAD_DOT_X, 29, 6.0f, connected ? PAD_ON : Fade(TEXT_MAIN, 0.3f));
+    }
     /* Pause button: two bars in a rounded chip. */
     const Rectangle chip = {(float)APP_GAME_PAUSE_BUTTON_X, (float)APP_GAME_PAUSE_BUTTON_Y,
                             (float)APP_GAME_PAUSE_BUTTON_W, (float)APP_GAME_PAUSE_BUTTON_H};
@@ -204,15 +210,37 @@ static void draw_pause_menu(const app_game_world_t *w, int width, int height)
     draw_menu_button(APP_GAME_MENU_RESUME_Y, "RESUME", TEXT_ACCENT, NAVY);
     draw_menu_button(APP_GAME_MENU_TILT_Y, w->tilt_enabled ? "TILT: ON" : "TILT: OFF",
                      Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
+    draw_menu_button(APP_GAME_MENU_PAD_Y, w->pad_enabled ? "PAD: ON" : "PAD: OFF",
+                     Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
     draw_menu_button(APP_GAME_MENU_QUIT_Y, "QUIT TO MENU", Fade(FLAG_RED, 0.9f), TEXT_MAIN);
+}
+
+static void draw_toggle(int x, const char *label, bool on)
+{
+    const Rectangle r = {(float)x, (float)APP_GAME_TILT_BUTTON_Y,
+                         (float)APP_GAME_TILT_BUTTON_W, (float)APP_GAME_TILT_BUTTON_H};
+    DrawRectangleRounded(r, 0.5f, 8, on ? TEXT_ACCENT : Fade(TEXT_MAIN, 0.25f));
+    DrawText(label, x + (APP_GAME_TILT_BUTTON_W - MeasureText(label, 20)) / 2,
+             APP_GAME_TILT_BUTTON_Y + 8, 20, on ? NAVY : TEXT_MAIN);
+}
+
+static const char *pad_status_text(app_game_pad_status_t status)
+{
+    switch (status) {
+    case APP_GAME_PAD_CONNECTED: return "Joystick connected";
+    case APP_GAME_PAD_NO_RADIO: return "Radio unavailable";
+    case APP_GAME_PAD_WAITING: return "Waiting for a joystick...";
+    case APP_GAME_PAD_STARTING: return "Starting radio...";
+    case APP_GAME_PAD_OFF:
+    default: return "";
+    }
 }
 
 static void draw_title_card(const app_game_world_t *w, int width, int height)
 {
     DrawRectangle(0, 0, width, height, Fade(NAVY, 0.15f));
     DrawRectangleRounded((Rectangle){40.0f, (float)CARD_Y, (float)width - 80.0f, (float)CARD_H}, 0.2f, 8, Fade(NAVY, 0.88f));
-    const Rectangle toggle = {(float)APP_GAME_TILT_BUTTON_X, (float)APP_GAME_TILT_BUTTON_Y,
-                              (float)APP_GAME_TILT_BUTTON_W, (float)APP_GAME_TILT_BUTTON_H};
+
     const bool over = w->phase == APP_GAME_PHASE_OVER;
     text_centered(over ? "CRASHED!" : "SNOWLINE", CARD_Y + 18, 48, over ? FLAG_RED : TEXT_MAIN, width);
     if (over) {
@@ -226,10 +254,12 @@ static void draw_title_card(const app_game_world_t *w, int width, int height)
     if (w->best > 0) {
         text_centered(TextFormat("BEST %lu", (unsigned long)w->best), CARD_Y + 136, 20, TEXT_ACCENT, width);
     }
-    DrawRectangleRounded(toggle, 0.5f, 8, w->tilt_enabled ? TEXT_ACCENT : Fade(TEXT_MAIN, 0.25f));
-    const char *label = w->tilt_enabled ? "TILT: ON" : "TILT: OFF";
-    DrawText(label, APP_GAME_TILT_BUTTON_X + (APP_GAME_TILT_BUTTON_W - MeasureText(label, 20)) / 2,
-             APP_GAME_TILT_BUTTON_Y + 8, 20, w->tilt_enabled ? NAVY : TEXT_MAIN);
+    draw_toggle(APP_GAME_TILT_BUTTON_X, w->tilt_enabled ? "TILT: ON" : "TILT: OFF", w->tilt_enabled);
+    draw_toggle(APP_GAME_PAD_BUTTON_X, w->pad_enabled ? "PAD: ON" : "PAD: OFF", w->pad_enabled);
+    if (w->pad_enabled) {
+        text_centered(pad_status_text(w->pad_status), CARD_Y + 208, 16,
+                      w->pad_status == APP_GAME_PAD_CONNECTED ? PAD_ON : TEXT_MAIN, width);
+    }
     if ((w->tick / 15U) % 2U == 0U) {
         text_centered(over ? "TAP TO SKI AGAIN" : "TAP TO SKI", CARD_Y + 244, 24, TEXT_MAIN, width);
     }

@@ -132,9 +132,81 @@ static int test_tilt_and_pause(void)
     return 0;
 }
 
+static app_game_pad_t pad(app_game_pad_status_t status, float x, bool a, bool start)
+{
+    return (app_game_pad_t) {status, x, a, start};
+}
+
+static int test_joystick(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    CHECK(!w->pad_enabled);
+    app_game_pad_t p = pad(APP_GAME_PAD_CONNECTED, 0.0f, true, false);
+    app_game_set_pad(g, &p);
+    CHECK(w->phase == APP_GAME_PHASE_MENU);            /* PAD off: ignored. */
+
+    /* The title's PAD toggle turns it on; A starts a run on press. */
+    app_game_set_pointer(g, APP_GAME_PAD_BUTTON_X + 10, APP_GAME_TILT_BUTTON_Y + 10, true);
+    app_game_set_pointer(g, APP_GAME_PAD_BUTTON_X + 10, APP_GAME_TILT_BUTTON_Y + 10, false);
+    CHECK(w->pad_enabled && w->phase == APP_GAME_PHASE_MENU);
+    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, true, false);
+    app_game_set_pad(g, &p);
+    CHECK(w->phase == APP_GAME_PHASE_PLAY && w->pad_status == APP_GAME_PAD_CONNECTED);
+
+    /* Stick right steers right, and beats tilt. */
+    app_game_set_tilt(g, -0.45f, 0.0f);
+    p = pad(APP_GAME_PAD_CONNECTED, 1.0f, true, false);
+    for (int i = 0; i < 15; ++i) {
+        app_game_set_pad(g, &p);
+        app_game_update(g);
+    }
+    CHECK(w->skier.x > 300.0f);
+
+    /* A finger beats the stick. */
+    for (int i = 0; i < 30; ++i) {
+        app_game_set_pointer(g, 100, 420, true);
+        app_game_set_pad(g, &p);
+        app_game_update(g);
+    }
+    CHECK(w->skier.x < 140.0f);
+    app_game_set_pointer(g, 100, 420, false);
+
+    /* START pauses on press, START again resumes. */
+    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, false, true);
+    app_game_set_pad(g, &p);
+    CHECK(w->paused);
+    app_game_set_pad(g, &p);                           /* Still held: no change. */
+    CHECK(w->paused);
+    p.start = false;
+    app_game_set_pad(g, &p);
+    p.start = true;
+    app_game_set_pad(g, &p);
+    CHECK(!w->paused);
+
+    /* Silence: the stick no longer steers and tilt takes over again. */
+    const float x = w->skier.x;
+    app_game_set_tilt(g, -0.9f, 0.0f);                 /* Resume re-levelled at -0.45. */
+    p = pad(APP_GAME_PAD_WAITING, 1.0f, false, false);
+    for (int i = 0; i < 15; ++i) {
+        app_game_set_pad(g, &p);
+        app_game_update(g);
+    }
+    CHECK(w->pad_status == APP_GAME_PAD_WAITING && w->skier.x > x);   /* Mirrored tilt goes right. */
+
+    /* The pause menu's PAD entry turns it off. */
+    app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, true);
+    app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, false);
+    app_game_set_pointer(g, 240, APP_GAME_MENU_PAD_Y + 10, true);
+    CHECK(!w->pad_enabled && w->pad_status == APP_GAME_PAD_OFF);
+    app_game_destroy(&g);
+    return 0;
+}
+
 int main(void)
 {
-    if (test_gates_score() || test_tree_crash_then_over() || test_tilt_and_pause()) {
+    if (test_gates_score() || test_tree_crash_then_over() || test_tilt_and_pause() || test_joystick()) {
         return 1;
     }
     printf("ok\n");
