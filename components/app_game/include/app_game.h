@@ -64,6 +64,15 @@ enum {
     APP_GAME_MENU_TILT_Y = 208,
     APP_GAME_MENU_PAD_Y = 266,
     APP_GAME_MENU_QUIT_Y = 324,
+    APP_GAME_JUMP_BUTTON_X = 404,     /**< Center of the round JUMP button. */
+    APP_GAME_JUMP_BUTTON_Y = 404,
+    APP_GAME_JUMP_BUTTON_R = 40,
+};
+
+/** Fixed pools and limits for jumps. */
+enum {
+    APP_GAME_MAX_SHOWER = 32,     /**< Snow shower particles from cleared pines. */
+    APP_GAME_MAX_TOUCHES = 2,     /**< One finger steers while another taps JUMP. */
 };
 
 /** Link state of an external controller (the Virtual Joystick Idea). */
@@ -92,9 +101,15 @@ typedef struct {
 
 typedef struct {
     app_game_point_t pos;
+    float vy;                   /**< Pixels per second, positive down. */
+    float life;                 /**< Remaining fraction 0..1; 0 means free. */
+} app_game_flake_t;
+
+typedef struct {
+    app_game_point_t pos;
     app_game_item_kind_t kind;
     bool alive;
-    bool passed;            /**< Gate already scored or missed. */
+    bool passed;            /**< Gate scored or missed; pine already jumped. */
 } app_game_item_t;
 
 /** Read-only world view for rendering; valid until the next mutating call. */
@@ -116,8 +131,13 @@ typedef struct {
     app_game_item_t items[APP_GAME_MAX_ITEMS];
     app_game_point_t trail[APP_GAME_TRAIL];   /**< Ski tracks, oldest first. */
     uint8_t trail_count;
-    app_game_point_t popup;     /**< "+10" label position. */
+    app_game_point_t popup;     /**< Score label position. */
     float popup_life;           /**< Remaining fraction 0..1; 0 hides it. */
+    uint8_t popup_points;       /**< Points shown by the label. */
+    float jump_height;          /**< Pixels above the snow; 0 on the ground. */
+    bool airborne;
+    bool boosting;              /**< A cleared pine is speeding the run up. */
+    app_game_flake_t shower[APP_GAME_MAX_SHOWER];
 } app_game_world_t;
 
 /** Copy config and create a caller-owned model; arguments must be non-NULL.
@@ -137,14 +157,20 @@ void app_game_set_paused(app_game_handle_t handle, bool paused);
  * pick pause-menu entries; otherwise the skier heads for the last touched x.
  * NULL handle is a no-op. */
 void app_game_set_pointer(app_game_handle_t handle, int32_t x, int32_t y, bool pressed);
+/** Same as app_game_set_pointer for one of several fingers: `track` is any id
+ * that stays stable while the finger is down. The first finger that did not
+ * start on a button steers; a press on JUMP jumps and never steers. */
+void app_game_set_touch(app_game_handle_t handle, int32_t track, int32_t x, int32_t y, bool pressed);
+/** Jump now if skiing and on the ground (JUMP button, joystick A, Space). */
+void app_game_jump(app_game_handle_t handle);
 /** Report the latest accelerometer sample in g. The grip held when a run starts
  * (or resumes) counts as level. NULL handle is a no-op. */
 void app_game_set_tilt(app_game_handle_t handle, float x_g, float y_g);
 /** Enable or disable tilt steering; the title and pause menus also toggle it. */
 void app_game_set_tilt_enabled(app_game_handle_t handle, bool enabled);
 /** Report the latest controller sample. While PAD is on and the controller is
- * connected, its stick steers (a finger still wins), A starts or resumes and
- * START pauses or resumes. NULL handle or pad is a no-op. */
+ * connected, its stick steers (a finger still wins), A starts, resumes or
+ * jumps, and START pauses or resumes. NULL handle or pad is a no-op. */
 void app_game_set_pad(app_game_handle_t handle, const app_game_pad_t *pad);
 /** Turn the PAD setting on or off; the title and pause menus also toggle it. */
 void app_game_set_pad_enabled(app_game_handle_t handle, bool enabled);

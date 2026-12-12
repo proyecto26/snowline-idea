@@ -284,10 +284,137 @@ static int test_pause_during_crash(void)
     return 0;
 }
 
+static const app_game_item_t *next_tree(const app_game_world_t *w)
+{
+    const app_game_item_t *best = NULL;
+    for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
+        const app_game_item_t *it = &w->items[i];
+        if (it->alive && it->kind == APP_GAME_ITEM_TREE && !it->passed && it->pos.y > w->skier.y &&
+                (!best || it->pos.y < best->pos.y)) {
+            best = it;
+        }
+    }
+    return best;
+}
+
+/* Chase the next pine and jump `lead` px before it reaches the skier. */
+static int run_to_pine(app_game_handle_t g, float lead, int max_ticks)
+{
+    const app_game_world_t *w = app_game_world(g);
+    for (int t = 0; t < max_ticks && w->phase == APP_GAME_PHASE_PLAY; ++t) {
+        const app_game_item_t *tree = next_tree(w);
+        if (tree) {
+            app_game_set_touch(g, 7, (int32_t)tree->pos.x, 300, true);
+            if (!w->airborne && tree->pos.y - w->skier.y <= lead && tree->pos.y - w->skier.y > lead - 6.0f &&
+                    fabsf(tree->pos.x - w->skier.x) < 3.0f) {
+                app_game_jump(g);
+                return t;
+            }
+        }
+        app_game_update(g);
+    }
+    return -1;
+}
+
+static int test_jump_over_pine(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    app_game_set_pointer(g, 240, 420, true);
+    app_game_set_pointer(g, 240, 420, false);
+    CHECK(run_to_pine(g, 36.0f, 30 * 60) >= 0);
+    const uint32_t score = w->score;
+    CHECK(w->airborne);
+    app_game_jump(g);                                  /* No double jump. */
+    int air = 0;
+    while (w->airborne && air < 40) {
+        app_game_update(g);
+        ++air;
+    }
+    CHECK(air <= 18);
+    CHECK(w->phase == APP_GAME_PHASE_PLAY);
+    CHECK(w->score == score + 5U && w->boosting);
+    app_game_set_touch(g, 7, 240, 300, false);
+    app_game_destroy(&g);
+    return 0;
+}
+
+static int test_land_on_pine_crashes(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    app_game_set_pointer(g, 240, 420, true);
+    app_game_set_pointer(g, 240, 420, false);
+    CHECK(run_to_pine(g, 100.0f, 30 * 60) >= 0);       /* Far too early: lands on it. */
+    for (int i = 0; i < 40 && w->phase == APP_GAME_PHASE_PLAY; ++i) {
+        app_game_update(g);
+    }
+    CHECK(w->phase == APP_GAME_PHASE_CRASH);
+    app_game_destroy(&g);
+    return 0;
+}
+
+/* One finger steers while another taps JUMP, released in both orders. */
+static int test_steer_and_jump_two_fingers(void)
+{
+    for (int order = 0; order < 2; ++order) {
+        app_game_handle_t g = NULL;
+        CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+        const app_game_world_t *w = app_game_world(g);
+        app_game_set_touch(g, 11, 240, 420, true);     /* Starts the run and steers. */
+        app_game_set_touch(g, 11, 100, 420, true);
+        app_game_set_touch(g, 12, APP_GAME_JUMP_BUTTON_X, APP_GAME_JUMP_BUTTON_Y, true);
+        CHECK(w->airborne);
+        for (int i = 0; i < 20; ++i) {
+            app_game_set_touch(g, 12, APP_GAME_JUMP_BUTTON_X + 5, APP_GAME_JUMP_BUTTON_Y, true);
+            app_game_update(g);
+        }
+        CHECK(w->skier.x < 150.0f);                    /* Steered to 100, not to the button. */
+        if (order == 0) {
+            app_game_set_touch(g, 11, 100, 420, false);
+            app_game_set_touch(g, 12, APP_GAME_JUMP_BUTTON_X, APP_GAME_JUMP_BUTTON_Y, false);
+        } else {
+            app_game_set_touch(g, 12, APP_GAME_JUMP_BUTTON_X, APP_GAME_JUMP_BUTTON_Y, false);
+            app_game_set_touch(g, 11, 100, 420, false);
+        }
+        const float x = w->skier.x;
+        for (int i = 0; i < 10; ++i) {
+            app_game_update(g);
+        }
+        CHECK(fabsf(w->skier.x - x) < 30.0f);          /* No jump toward the button after release. */
+        app_game_set_touch(g, 13, 300, 420, true);     /* A fresh finger steers again. */
+        for (int i = 0; i < 30; ++i) {
+            app_game_update(g);
+        }
+        CHECK(w->skier.x > 250.0f);
+        app_game_destroy(&g);
+    }
+    return 0;
+}
+
+static int test_pad_a_jumps(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    app_game_set_pad_enabled(g, true);
+    app_game_pad_t p = pad(APP_GAME_PAD_CONNECTED, 0.0f, false, false);
+    p.a_pressed = true;
+    app_game_set_pad(g, &p);                           /* Starts the run. */
+    CHECK(w->phase == APP_GAME_PHASE_PLAY && !w->airborne);
+    app_game_set_pad(g, &p);                           /* A again: jump. */
+    CHECK(w->airborne);
+    app_game_destroy(&g);
+    return 0;
+}
+
 int main(void)
 {
     if (test_gates_score() || test_tree_crash_then_over() || test_tilt_and_pause() || test_joystick() ||
-            test_reconnect_is_not_a_press() || test_pause_during_crash()) {
+            test_reconnect_is_not_a_press() || test_pause_during_crash() || test_jump_over_pine() ||
+            test_land_on_pine_crashes() || test_steer_and_jump_two_fingers() || test_pad_a_jumps()) {
         return 1;
     }
     printf("ok\n");

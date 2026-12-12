@@ -38,9 +38,9 @@ static void input(void *value, const raylib_lite_game_input_v1_t *event)
     if (!event) {
         return;
     }
-    /* Single-touch game: any track steers; the latest event wins. */
+    /* Two fingers: one steers while the other taps JUMP; the model keys them by track. */
     if (event->type == RAYLIB_LITE_GAME_INPUT_POINTER) {
-        app_game_set_pointer(state->game, event->x, event->y, event->pressed);
+        app_game_set_touch(state->game, event->track_id, event->x, event->y, event->pressed);
     } else if (event->type == RAYLIB_LITE_GAME_INPUT_IMU) {
         app_game_set_tilt(state->game, event->value_x, event->value_y);
     } else if (event->type == RAYLIB_LITE_GAME_INPUT_CONTROL) {
@@ -51,6 +51,9 @@ static void input(void *value, const raylib_lite_game_input_v1_t *event)
         default: break;
         }
     } else if (event->type == RAYLIB_LITE_GAME_INPUT_ACTION && event->pressed) {
+        if (event->code == GAME_ACTION_JUMP) {
+            app_game_jump(state->game);
+        }
         if (event->code == GAME_ACTION_RESET) {
             app_game_reset(state->game);
         }
@@ -159,11 +162,12 @@ static int state_json(const void *value, char *output, size_t capacity)
     }
     int size = snprintf(output, capacity,
                         "{\"phase\":\"%s\",\"paused\":%s,\"tick\":%lu,\"score\":%lu,"
-                        "\"best\":%lu,\"gates\":%lu,\"tilt\":%s,\"pad\":%s,\"pad_status\":%d,\"items\":%d,\"speed\":%d,"
+                        "\"best\":%lu,\"gates\":%lu,\"airborne\":%s,\"boosting\":%s,\"tilt\":%s,\"pad\":%s,\"pad_status\":%d,\"items\":%d,\"speed\":%d,"
                         "\"skier_x\":%d,\"skier_y\":%d,\"state_hash\":\"%08lx\"}",
                         phase_name(w->phase), w->paused ? "true" : "false",
                         (unsigned long)w->tick, (unsigned long)w->score, (unsigned long)w->best,
-                        (unsigned long)w->gates, w->tilt_enabled ? "true" : "false",
+                        (unsigned long)w->gates, w->airborne ? "true" : "false",
+                        w->boosting ? "true" : "false", w->tilt_enabled ? "true" : "false",
                         w->pad_enabled ? "true" : "false", (int)w->pad_status, items, (int)w->scroll_speed,
                         (int)w->skier.x, (int)w->skier.y, (unsigned long)state_hash(value));
     return size < 0 || (size_t)size >= capacity ? -1 : size;
@@ -172,7 +176,7 @@ static int state_json(const void *value, char *output, size_t capacity)
 static const raylib_lite_game_module_v1_t s_module = {
     .descriptor = {
         RAYLIB_LITE_GAME_MODULE_ABI_V1, GAME_NAME, GAME_TITLE,
-        GAME_WIDTH, GAME_HEIGHT, GAME_TICK_HZ, 1
+        GAME_WIDTH, GAME_HEIGHT, GAME_TICK_HZ, APP_GAME_MAX_TOUCHES
     },
     .state_size = sizeof(host_state_t),
     .initialize = initialize, .shutdown = shutdown, .input = input,
