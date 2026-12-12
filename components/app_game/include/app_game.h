@@ -48,10 +48,11 @@ enum {
 /** Touch targets in pixels, shared by the model and the view: the title-screen
  * tilt toggle, the HUD pause button and the pause-menu buttons. */
 enum {
-    APP_GAME_TILT_BUTTON_X = 150,
+    APP_GAME_TILT_BUTTON_X = 70,
     APP_GAME_TILT_BUTTON_Y = 254,
-    APP_GAME_TILT_BUTTON_W = 180,
+    APP_GAME_TILT_BUTTON_W = 160,
     APP_GAME_TILT_BUTTON_H = 36,
+    APP_GAME_PAD_BUTTON_X = 250,      /**< Same row and size as the tilt toggle. */
     APP_GAME_PAUSE_BUTTON_X = 364,
     APP_GAME_PAUSE_BUTTON_Y = 8,
     APP_GAME_PAUSE_BUTTON_W = 52,
@@ -59,10 +60,28 @@ enum {
     APP_GAME_MENU_BUTTON_X = 130,
     APP_GAME_MENU_BUTTON_W = 220,
     APP_GAME_MENU_BUTTON_H = 44,
-    APP_GAME_MENU_RESUME_Y = 182,
-    APP_GAME_MENU_TILT_Y = 242,
-    APP_GAME_MENU_QUIT_Y = 302,
+    APP_GAME_MENU_RESUME_Y = 150,
+    APP_GAME_MENU_TILT_Y = 208,
+    APP_GAME_MENU_PAD_Y = 266,
+    APP_GAME_MENU_QUIT_Y = 324,
 };
+
+/** Link state of an external controller (the Virtual Joystick Idea). */
+typedef enum {
+    APP_GAME_PAD_OFF = 0,     /**< PAD setting off; the radio is not listening. */
+    APP_GAME_PAD_STARTING,    /**< The radio is coming up. */
+    APP_GAME_PAD_WAITING,     /**< Listening, no controller heard recently. */
+    APP_GAME_PAD_CONNECTED,   /**< Packets arriving from one controller. */
+    APP_GAME_PAD_NO_RADIO,    /**< The radio failed to start. */
+} app_game_pad_status_t;
+
+/** Latest controller sample, already decoded by the caller. */
+typedef struct {
+    app_game_pad_status_t status;
+    float x;                  /**< Stick X, -1..1, right positive. */
+    bool a;                   /**< A button held. */
+    bool start;               /**< START button held. */
+} app_game_pad_t;
 
 typedef struct {
     float x;      /**< Pixels; anchor is where the object meets the snow. */
@@ -84,7 +103,9 @@ typedef struct {
     uint32_t best;              /**< Best score since creation (not persisted). */
     uint32_t gates;             /**< Gates passed this run. */
     bool paused;
-    bool tilt_enabled;          /**< Tilt steers when no finger is held. */
+    bool tilt_enabled;          /**< Tilt steers when no finger or controller is used. */
+    bool pad_enabled;           /**< PAD setting: listen for an external controller. */
+    app_game_pad_status_t pad_status;
     app_game_point_t skier;     /**< Feet position; y stays fixed while skiing. */
     int8_t lean;                /**< -1 left, 0 straight, 1 right. */
     app_game_point_t skis;      /**< Flying skis after a crash. */
@@ -119,6 +140,12 @@ void app_game_set_pointer(app_game_handle_t handle, int32_t x, int32_t y, bool p
 void app_game_set_tilt(app_game_handle_t handle, float x_g, float y_g);
 /** Enable or disable tilt steering; the title and pause menus also toggle it. */
 void app_game_set_tilt_enabled(app_game_handle_t handle, bool enabled);
+/** Report the latest controller sample. While PAD is on and the controller is
+ * connected, its stick steers (a finger still wins), A starts or resumes and
+ * START pauses or resumes. NULL handle or pad is a no-op. */
+void app_game_set_pad(app_game_handle_t handle, const app_game_pad_t *pad);
+/** Turn the PAD setting on or off; the title and pause menus also toggle it. */
+void app_game_set_pad_enabled(app_game_handle_t handle, bool enabled);
 /** Advance one fixed tick unless paused. NULL is a no-op; no rendering. */
 void app_game_update(app_game_handle_t handle);
 /** Borrow the world for drawing or inspection; NULL handle returns NULL. */

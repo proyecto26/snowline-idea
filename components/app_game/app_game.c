@@ -29,6 +29,7 @@
 #define TILT_DEADZONE_G      0.05f
 #define TILT_FULL_G          0.35f   /* About 20 degrees reaches full speed. */
 #define TILT_RESPONSE        8.0f    /* Velocity tracking rate, 1/s. */
+#define PAD_DEADZONE         0.05f   /* The joystick applies its own; this trims noise. */
 
 /* Spawning, in milliseconds. */
 #define SPAWN_MIN_MS         250
@@ -68,6 +69,8 @@ struct app_game {
     int32_t crash_ms;
     float tilt_x, tilt_y;        /* Latest sample, g. */
     float tilt_zero_x;
+    float pad_x;
+    bool pad_a, pad_start;       /* Held last sample, for press edges. */
 };
 
 static uint32_t rng_next(app_game_handle_t g)
@@ -189,10 +192,16 @@ static void steer_skier(app_game_handle_t g)
 {
     app_game_world_t *w = &g->world;
     const bool touching = g->pointer_down && !g->press_latched;
+    const bool pad = w->pad_enabled && w->pad_status == APP_GAME_PAD_CONNECTED;
     if (touching) {
         g->target_x = (float)g->pointer_x;
     }
-    if (!touching && w->tilt_enabled) {
+    if (!touching && pad) {
+        /* Joystick: the stick sets a target speed, like tilt. */
+        const float x = fabsf(g->pad_x) < PAD_DEADZONE ? 0.0f : clampf(g->pad_x, -1.0f, 1.0f);
+        g->skier_vx += (SKIER_MAX_SPEED * x - g->skier_vx) * TILT_RESPONSE * g->dt;
+        g->target_x = w->skier.x;
+    } else if (!touching && w->tilt_enabled) {
         /* Tilt sets a target speed; the skier eases toward it. */
         const float wanted = SKIER_MAX_SPEED * tilt_axis(TILT_SIGN_X * (g->tilt_x - g->tilt_zero_x));
         g->skier_vx += (wanted - g->skier_vx) * TILT_RESPONSE * g->dt;
@@ -334,9 +343,12 @@ void app_game_reset(app_game_handle_t game)
     }
     app_game_world_t *w = &game->world;
     const uint32_t best = w->best;
-    const bool tilt = w->tilt_enabled;
+    const bool tilt = w->tilt_enabled, pad = w->pad_enabled;
+    const app_game_pad_status_t pad_status = w->pad_status;
     memset(w, 0, sizeof(*w));
     w->tilt_enabled = tilt;
+    w->pad_enabled = pad;
+    w->pad_status = pad_status;
     w->phase = APP_GAME_PHASE_MENU;
     w->best = best;
     w->scroll_speed = START_SCROLL;
@@ -369,6 +381,8 @@ static void handle_pause_menu(app_game_handle_t game, int32_t x, int32_t y)
         game->world.paused = false;
     } else if (inside(x, y, bx, APP_GAME_MENU_TILT_Y, bw, bh)) {
         game->world.tilt_enabled = !game->world.tilt_enabled;
+    } else if (inside(x, y, bx, APP_GAME_MENU_PAD_Y, bw, bh)) {
+        app_game_set_pad_enabled(game, !game->world.pad_enabled);
     } else if (inside(x, y, bx, APP_GAME_MENU_QUIT_Y, bw, bh)) {
         if (game->world.score > game->world.best) {
             game->world.best = game->world.score;
@@ -400,6 +414,9 @@ void app_game_set_pointer(app_game_handle_t game, int32_t x, int32_t y, bool pre
         if (inside(x, y, APP_GAME_TILT_BUTTON_X, APP_GAME_TILT_BUTTON_Y,
                    APP_GAME_TILT_BUTTON_W, APP_GAME_TILT_BUTTON_H)) {
             w->tilt_enabled = !w->tilt_enabled;
+        } else if (inside(x, y, APP_GAME_PAD_BUTTON_X, APP_GAME_TILT_BUTTON_Y,
+                          APP_GAME_TILT_BUTTON_W, APP_GAME_TILT_BUTTON_H)) {
+            app_game_set_pad_enabled(game, !w->pad_enabled);
         } else {
             start_run(game);
         }
@@ -423,6 +440,49 @@ void app_game_set_tilt_enabled(app_game_handle_t game, bool enabled)
     if (game) {
         game->world.tilt_enabled = enabled;
     }
+}
+
+void app_game_set_pad_enabled(app_game_handle_t game, bool enabled)
+{
+    if (!game) {
+        return;
+    }
+    game->world.pad_enabled = enabled;
+    if (!enabled) {
+        game->world.pad_status = APP_GAME_PAD_OFF;
+        game->pad_x = 0.0f;
+        game->pad_a = game->pad_start = false;
+    }
+}
+
+/* A: start a run from the title or game-over card, or resume from pause.
+ * START: pause or resume while a run is on screen. Buttons act on press. */
+static void pad_buttons(app_game_handle_t game, bool a_pressed, bool start_pressed)
+{
+    app_game_world_t *w = &game->world;
+    const bool in_run = w->phase == APP_GAME_PHASE_PLAY || w->phase == APP_GAME_PHASE_CRASH;
+    if (w->paused && (a_pressed || start_pressed)) {
+        game->tilt_zero_x = game->tilt_x;
+        w->paused = false;
+    } else if (start_pressed && in_run) {
+        w->paused = true;
+    } else if (a_pressed && (w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER)) {
+        start_run(game);
+    }
+}
+
+void app_game_set_pad(app_game_handle_t game, const app_game_pad_t *pad)
+{
+    if (!game || !pad || !game->world.pad_enabled) {
+        return;
+    }
+    game->world.pad_status = pad->status;
+    const bool connected = pad->status == APP_GAME_PAD_CONNECTED;
+    const bool a = connected && pad->a, start = connected && pad->start;
+    game->pad_x = connected ? pad->x : 0.0f;
+    pad_buttons(game, a && !game->pad_a, start && !game->pad_start);
+    game->pad_a = a;
+    game->pad_start = start;
 }
 
 void app_game_update(app_game_handle_t game)
