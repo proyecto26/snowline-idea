@@ -43,6 +43,10 @@ static const Color NPC_HAT[4]    = {{250, 250, 250, 255}, {255, 120, 170, 255}, 
 static const Color DOG_COAT[2]   = {{146, 94, 52, 255}, {44, 40, 46, 255}};
 static const Color DOG_DARK[2]   = {{102, 62, 34, 255}, {20, 18, 22, 255}};
 static const Color DOG_NOSE      = {20, 20, 20, 255};
+static const Color AVAL_BODY   = {244, 248, 255, 255};
+static const Color AVAL_DEEP   = {206, 220, 242, 255};
+static const Color AVAL_SHADE  = {150, 174, 214, 255};
+static const Color AVAL_DARK   = {170, 190, 224, 255};
 static const Color NAVY        = {18, 34, 64, 255};
 static const Color TEXT_MAIN   = {255, 255, 255, 255};
 static const Color TEXT_ACCENT = {255, 208, 64, 255};
@@ -216,6 +220,16 @@ static void draw_figure(float x, float y, int lean, float angle, Color jacket, C
 
 static void draw_skier(const app_game_world_t *w)
 {
+    if (w->rescue == APP_GAME_RESCUE_TUMBLE) {
+        draw_figure(w->skier.x, w->skier.y, 0, (float)(w->tick % 12U) * 30.0f, JACKET, HAT);
+        return;
+    }
+    if (w->rescue == APP_GAME_RESCUE_WAVE) {
+        /* Riding the crest: lifted onto the snow, leaning to keep balance. */
+        const float rock = 12.0f * sinf((float)w->tick * 0.5f);
+        draw_figure(w->skier.x, w->avalanche_y - 6.0f, (w->tick / 6U) % 2U ? 1 : -1, rock, JACKET, HAT);
+        return;
+    }
     /* In the air the shadow stays on the snow, shrinking with height. */
     const float h = w->jump_height;
     DrawEllipse((int)w->skier.x + 3, (int)w->skier.y + 2, fmaxf(4.0f, 10.0f - h * 0.12f), 3.0f, SHADOW);
@@ -244,7 +258,8 @@ static void draw_actors(const app_game_world_t *w)
             list[count++] = (drawable_t){w->items[i].pos.y, &w->items[i]};
         }
     }
-    const bool skiing = w->phase == APP_GAME_PHASE_PLAY;
+    /* A skier in a surf rescue is drawn later, over the avalanche. */
+    const bool skiing = w->phase == APP_GAME_PHASE_PLAY && w->rescue == APP_GAME_RESCUE_NONE;
     if (skiing) {
         list[count++] = (drawable_t){w->skier.y, NULL};
     }
@@ -267,11 +282,80 @@ static void draw_actors(const app_game_world_t *w)
     if (w->phase == APP_GAME_PHASE_CRASH || w->phase == APP_GAME_PHASE_OVER) {
         draw_crash(w);
     }
-    if (w->popup_life > 0.0f) {
-        const Color color = w->popup_points >= 25U ? FLAG_BLUE : (w->popup_points == 10U ? FLAG_RED : PINE);
-        DrawText(w->popup_text, (int)w->popup.x - MeasureText(w->popup_text, 20) / 2, (int)w->popup.y, 20,
-                 Fade(color, w->popup_life));
+}
+
+/* Score and trick labels; drawn above the avalanche so they stay readable. */
+static void draw_popup(const app_game_world_t *w, int width)
+{
+    if (w->popup_life <= 0.0f) {
+        return;
     }
+    const Color color = w->popup_points == 10U ? FLAG_RED : PINE;
+    const int half = MeasureText(w->popup_text, 20) / 2;
+    const int x = (int)fminf(fmaxf(w->popup.x, (float)(HUD_INSET_X + half)), (float)(width - HUD_INSET_X - half));
+    DrawText(w->popup_text, x - half, (int)w->popup.y, 20, Fade(color, fminf(1.0f, w->popup_life * 1.5f)));
+}
+
+/* Big messages, centered under the HUD in a pill. */
+static void draw_headline(const app_game_world_t *w, int width)
+{
+    if (w->headline_life <= 0.0f || w->phase == APP_GAME_PHASE_OVER) {
+        return;
+    }
+    const float a = fminf(1.0f, w->headline_life * 2.0f);
+    const int tw = MeasureText(w->headline, 30);
+    const Color ink = w->buried ? FLAG_RED : (w->headline[0] == '3' ? TEXT_MAIN : TEXT_ACCENT);
+    DrawRectangleRounded((Rectangle){(float)(width - tw) / 2.0f - 16.0f, 70.0f, (float)tw + 32.0f, 42.0f}, 0.5f, 8,
+                         Fade(w->headline[0] == '3' ? FLAG_BLUE : NAVY, 0.9f * a));
+    DrawText(w->headline, (width - tw) / 2, 76, 30, Fade(ink, a));
+}
+
+/* The avalanche: a wall of snow down to the leading edge, with a row of puffs
+ * rolling along it, a second darker row behind, and chunks tumbling ahead. */
+static void draw_avalanche(const app_game_world_t *w, int width)
+{
+    const bool on = w->avalanche == APP_GAME_AVALANCHE_CHASE || w->avalanche == APP_GAME_AVALANCHE_RECEDING;
+    if (!on || w->avalanche_y < -30.0f) {
+        return;
+    }
+    const float edge = w->avalanche_y;
+    const float t = (float)w->tick;
+    if (edge > 0.0f) {
+        DrawRectangleGradientV(0, 0, width, (int)edge, AVAL_DARK, AVAL_DEEP);
+        /* Streaks of snow pouring down inside the wall. */
+        for (int i = 0; i < width / 24; ++i) {
+            const int x = i * 24 + (int)((w->tick * 3U + (uint32_t)i * 7U) % 24U);
+            const int top = (int)((w->tick * 6U + (uint32_t)i * 37U) % 60U);
+            DrawLine(x, top, x - 4, top + 26, Fade(AVAL_BODY, 0.8f));
+        }
+    }
+    const int roll = (int)(w->tick * 2U % 30U);
+    for (int i = -1; i <= width / 30 + 1; ++i) {
+        const float x = (float)(i * 30 + roll);
+        const float r = 18.0f + 6.0f * sinf((float)i * 1.7f + t * 0.21f);
+        const float back = edge - 18.0f + 4.0f * sinf((float)i * 2.3f + t * 0.17f);
+        DrawCircle((int)x + 15, (int)back, r * 0.9f, AVAL_DEEP);
+        const float y = edge - 4.0f + 5.0f * sinf((float)i + t * 0.25f);
+        DrawCircle((int)x + 3, (int)y + 5, r, AVAL_SHADE);
+        DrawCircle((int)x, (int)y, r, AVAL_BODY);
+        DrawCircle((int)x - (int)(r * 0.35f), (int)(y - r * 0.35f), r * 0.35f, FROST);
+    }
+    for (int i = 0; i < 9; ++i) {
+        const float x = (float)((i * 53 + (int)(t * 3.0f)) % width);
+        const float hop = fabsf(sinf(t * 0.3f + (float)i * 1.3f));
+        DrawCircle((int)x, (int)(edge + 14.0f + 10.0f * hop), 3.0f + (float)(i % 3), AVAL_BODY);
+    }
+}
+
+/* Two seconds of warning under the HUD, blinking. */
+static void draw_avalanche_banner(const app_game_world_t *w, int width)
+{
+    if (w->avalanche != APP_GAME_AVALANCHE_WARNING || (w->tick / 8U) % 4U == 3U) {
+        return;
+    }
+    DrawRectangleRounded((Rectangle){66.0f, 68.0f, (float)width - 132.0f, 66.0f}, 0.3f, 8, Fade(NAVY, 0.92f));
+    text_centered("AVALANCHE!", 76, 30, FLAG_RED, width);
+    text_centered("JUMP PINES TO SPEED UP!", 108, 18, TEXT_MAIN, width);
 }
 
 static void draw_shower(const app_game_world_t *w)
@@ -304,10 +388,14 @@ static void draw_jump_button(const app_game_world_t *w)
     const float r = (float)APP_GAME_JUMP_BUTTON_R;
     /* Off a ramp the button turns into SPIN until a spin starts. */
     const bool spin = w->ramp_air && !w->spinning;
-    const bool idle = w->airborne && !spin;
+    /* On the wave it flashes JUMP! until the skier leaps off. */
+    const bool surf = w->rescue == APP_GAME_RESCUE_WAVE;
+    const bool idle = (w->airborne && !spin) || w->rescue == APP_GAME_RESCUE_TUMBLE;
     const Color ink = idle ? Fade(TEXT_MAIN, 0.45f) : TEXT_MAIN;
+    const Color fill = surf ? ((w->tick / 4U) % 2U ? FLAG_RED : Fade(TEXT_ACCENT, 0.95f)) :
+                       (spin ? Fade(FLAG_BLUE, 0.92f) : Fade(NAVY, idle ? 0.6f : 0.88f));
     DrawCircle(cx, cy + 3, r, Fade(NAVY, 0.35f));
-    DrawCircle(cx, cy, r, spin ? Fade(FLAG_BLUE, 0.92f) : Fade(NAVY, idle ? 0.6f : 0.88f));
+    DrawCircle(cx, cy, r + (surf ? 4.0f : 0.0f), fill);
     DrawCircleLines(cx, cy, r - 2.0f, Fade(TEXT_ACCENT, idle ? 0.4f : 0.9f));
     for (int i = 0; i < 2; ++i) {
         const float y = (float)cy - 20.0f + 9.0f * (float)i;
@@ -315,13 +403,19 @@ static void draw_jump_button(const app_game_world_t *w)
         DrawLineEx((Vector2){(float)cx, y}, (Vector2){(float)cx + 11, y + 8}, 3.0f, i ? ink : Fade(ink, 0.6f));
     }
     DrawLineEx((Vector2){(float)cx - 14, (float)cy + 4}, (Vector2){(float)cx + 14, (float)cy + 4}, 3.0f, TEXT_ACCENT);
-    const char *label = spin ? "SPIN" : "JUMP";
+    const char *label = surf ? "JUMP!" : (spin ? "SPIN" : "JUMP");
     DrawText(label, cx - MeasureText(label, 12) / 2, cy + 13, 12, ink);
 }
 
 static void draw_hud(const app_game_world_t *w, int width)
 {
     DrawRectangle(0, 0, width, HUD_HEIGHT, Fade(NAVY, 0.9f));
+    if (w->avalanche == APP_GAME_AVALANCHE_CHASE) {
+        /* Time left to outrun the front. */
+        const float span = (float)(width - 2 * HUD_INSET_X);
+        DrawRectangle(HUD_INSET_X, HUD_HEIGHT - 8, (int)span, 4, Fade(TEXT_MAIN, 0.2f));
+        DrawRectangle(HUD_INSET_X, HUD_HEIGHT - 8, (int)(span * w->avalanche_left), 4, FLAG_RED);
+    }
     DrawText(TextFormat("SCORE %lu", (unsigned long)w->score), HUD_INSET_X, 20, 20, TEXT_MAIN);
     DrawText(TextFormat("GATES %lu", (unsigned long)w->gates), 210, 20, 20, TEXT_ACCENT);
     if (w->pad_enabled) {
@@ -387,18 +481,20 @@ static void draw_title_card(const app_game_world_t *w, int width, int height)
     DrawRectangleRounded((Rectangle){40.0f, (float)CARD_Y, (float)width - 80.0f, (float)CARD_H}, 0.2f, 8, Fade(NAVY, 0.88f));
 
     const bool over = w->phase == APP_GAME_PHASE_OVER;
-    text_centered(over ? "CRASHED!" : "SNOWLINE", CARD_Y + 18, 48, over ? FLAG_RED : TEXT_MAIN, width);
+    text_centered(over ? (w->buried ? "BURIED!" : "CRASHED!") : "SNOWLINE", CARD_Y + 18, 48,
+                  over ? FLAG_RED : TEXT_MAIN, width);
     if (over) {
         text_centered(TextFormat("SCORE %lu  GATES %lu", (unsigned long)w->score, (unsigned long)w->gates),
                       CARD_Y + 82, 24, TEXT_MAIN, width);
     } else {
-        text_centered(w->tilt_enabled ? "Tilt or drag to steer." : "Drag to steer the skier.", CARD_Y + 74, 20,
+        text_centered(w->tilt_enabled ? "Tilt or drag to steer." : "Drag to steer the skier.", CARD_Y + 72, 20,
                       TEXT_MAIN, width);
-        text_centered("Ski the gates, JUMP the pines!", CARD_Y + 96, 20, TEXT_MAIN, width);
-        text_centered("Off a ramp, tap JUMP to spin!", CARD_Y + 118, 20, TEXT_MAIN, width);
+        text_centered("Ski the gates, JUMP the pines!", CARD_Y + 94, 20, TEXT_MAIN, width);
+        text_centered("Off a ramp, tap JUMP to spin!", CARD_Y + 116, 20, TEXT_MAIN, width);
+        text_centered("Avalanche? Jump pines to flee!", CARD_Y + 138, 20, TEXT_ACCENT, width);
     }
     if (w->best > 0) {
-        text_centered(TextFormat("BEST %lu", (unsigned long)w->best), CARD_Y + 142, 20, TEXT_ACCENT, width);
+        text_centered(TextFormat("BEST %lu", (unsigned long)w->best), CARD_Y + 274, 18, TEXT_ACCENT, width);
     }
     draw_toggle(APP_GAME_TILT_BUTTON_X, w->tilt_enabled ? "TILT: ON" : "TILT: OFF", w->tilt_enabled);
     draw_toggle(APP_GAME_PAD_BUTTON_X, w->pad_enabled ? "PAD: ON" : "PAD: OFF", w->pad_enabled);
@@ -407,7 +503,7 @@ static void draw_title_card(const app_game_world_t *w, int width, int height)
                       w->pad_status == APP_GAME_PAD_CONNECTED ? PAD_ON : TEXT_MAIN, width);
     }
     if ((w->tick / 15U) % 2U == 0U) {
-        text_centered(over ? "TAP TO SKI AGAIN" : "TAP TO SKI", CARD_Y + 244, 24, TEXT_MAIN, width);
+        text_centered(over ? "TAP TO SKI AGAIN" : "TAP TO SKI", CARD_Y + 238, 24, TEXT_MAIN, width);
     }
 }
 
@@ -421,6 +517,12 @@ void game_view_draw(const app_game_world_t *w, int width, int height)
         draw_actors(w);
         draw_shower(w);
         draw_boost(w);
+        draw_avalanche(w, width);
+        if (w->phase == APP_GAME_PHASE_PLAY && w->rescue != APP_GAME_RESCUE_NONE) {
+            draw_skier(w);
+        }
+        draw_popup(w, width);
+        draw_headline(w, width);
     } else {
         /* Title scenery above and below the card. */
         draw_tree(70.0f, 70.0f);
@@ -437,6 +539,7 @@ void game_view_draw(const app_game_world_t *w, int width, int height)
         return;
     }
     draw_hud(w, width);
+    draw_avalanche_banner(w, width);
     if (w->phase == APP_GAME_PHASE_PLAY && !w->paused) {
         draw_jump_button(w);
     }

@@ -127,6 +127,18 @@ static const char *phase_name(app_game_phase_t phase)
     return (unsigned)phase < sizeof(names) / sizeof(names[0]) ? names[phase] : "unknown";
 }
 
+static const char *avalanche_name(app_game_avalanche_t state)
+{
+    static const char *const names[] = {"none", "warning", "chase", "receding"};
+    return (unsigned)state < sizeof(names) / sizeof(names[0]) ? names[state] : "unknown";
+}
+
+static const char *rescue_name(app_game_rescue_t state)
+{
+    static const char *const names[] = {"none", "tumble", "wave"};
+    return (unsigned)state < sizeof(names) / sizeof(names[0]) ? names[state] : "unknown";
+}
+
 static uint32_t state_hash(const void *value)
 {
     const app_game_world_t *w = app_game_world(((const host_state_t *)value)->game);
@@ -143,6 +155,9 @@ static uint32_t state_hash(const void *value)
         hash = hash * 31U + (w->items[i].alive ? (uint32_t)(int32_t)w->items[i].pos.y : 0U);
     }
     hash = hash * 31U + w->spins;
+    hash = hash * 31U + (uint32_t)w->avalanche;
+    hash = hash * 31U + (uint32_t)(int32_t)w->avalanche_y;
+    hash = hash * 31U + w->buried;
     hash = hash * 31U + w->tilt_enabled;
     hash = hash * 31U + w->pad_enabled;
     return hash * 31U + w->paused;
@@ -166,14 +181,17 @@ static int state_json(const void *value, char *output, size_t capacity)
     int size = snprintf(output, capacity,
                         "{\"phase\":\"%s\",\"paused\":%s,\"tick\":%lu,\"score\":%lu,"
                         "\"best\":%lu,\"gates\":%lu,\"airborne\":%s,\"boosting\":%s,\"ramp_air\":%s,\"spinning\":%s,\"spins\":%lu,"
-                        "\"stumbling\":%s,\"skiers\":%d,\"dogs\":%d,\"tilt\":%s,\"pad\":%s,\"pad_status\":%d,\"items\":%d,\"speed\":%d,"
+                        "\"stumbling\":%s,\"skiers\":%d,\"dogs\":%d,"
+                        "\"avalanche\":\"%s\",\"avalanche_y\":%d,\"avalanches\":%lu,\"rescue\":\"%s\",\"buried\":%s,\"tilt\":%s,\"pad\":%s,\"pad_status\":%d,\"items\":%d,\"speed\":%d,"
                         "\"skier_x\":%d,\"skier_y\":%d,\"state_hash\":\"%08lx\"}",
                         phase_name(w->phase), w->paused ? "true" : "false",
                         (unsigned long)w->tick, (unsigned long)w->score, (unsigned long)w->best,
                         (unsigned long)w->gates, w->airborne ? "true" : "false",
                         w->boosting ? "true" : "false", w->ramp_air ? "true" : "false",
                         w->spinning ? "true" : "false", (unsigned long)w->spins,
-                        w->stumbling ? "true" : "false", skiers, dogs, w->tilt_enabled ? "true" : "false",
+                        w->stumbling ? "true" : "false", skiers, dogs,
+                        avalanche_name(w->avalanche), (int)w->avalanche_y, (unsigned long)w->avalanches,
+                        rescue_name(w->rescue), w->buried ? "true" : "false", w->tilt_enabled ? "true" : "false",
                         w->pad_enabled ? "true" : "false", (int)w->pad_status, items, (int)w->scroll_speed,
                         (int)w->skier.x, (int)w->skier.y, (unsigned long)state_hash(value));
     return size < 0 || (size_t)size >= capacity ? -1 : size;

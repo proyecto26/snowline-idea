@@ -540,8 +540,8 @@ static int test_spin_lands_for_bonus(void)
         app_game_update(g);
     }
     CHECK(!w->spinning && w->spins == 1U && w->airborne);
-    CHECK(w->score >= score + 25U && w->popup_life > 0.0f);
-    CHECK(w->popup_text[0] == '3' && w->popup_text[3] == '!');
+    CHECK(w->score >= score + 25U && w->headline_life > 0.0f);
+    CHECK(w->headline[0] == '3' && w->headline[3] == '!');
     fly_safely(g);
     CHECK(w->phase == APP_GAME_PHASE_PLAY && !w->airborne);
     app_game_jump(g);                                  /* Back on the ground: a small jump, no spin. */

@@ -40,6 +40,23 @@ typedef enum {
     APP_GAME_ITEM_DOG,     /**< A dog running across the slope; hitting one makes you stumble. */
 } app_game_item_kind_t;
 
+/** Avalanche chase: quiet (counting down), banner, chase, then the front rolls
+ * back off the top after the skier outruns it. */
+typedef enum {
+    APP_GAME_AVALANCHE_NONE = 0,
+    APP_GAME_AVALANCHE_WARNING,  /**< Banner shown; the front starts when it ends. */
+    APP_GAME_AVALANCHE_CHASE,    /**< The front closes in; survive to outrun it. */
+    APP_GAME_AVALANCHE_RECEDING, /**< Outran it: the front rolls back off the top. */
+} app_game_avalanche_t;
+
+/** Surf rescue after a crash during a chase: tumble, then ride the wave until
+ * JUMP or burial. */
+typedef enum {
+    APP_GAME_RESCUE_NONE = 0,
+    APP_GAME_RESCUE_TUMBLE,
+    APP_GAME_RESCUE_WAVE,        /**< JUMP now to be rescued. */
+} app_game_rescue_t;
+
 /** Sizes of the fixed pools exposed in app_game_world_t. */
 enum {
     APP_GAME_MAX_ITEMS = 40,
@@ -142,7 +159,9 @@ typedef struct {
     app_game_point_t popup;     /**< Score label position. */
     float popup_life;           /**< Remaining fraction 0..1; 0 hides it. */
     uint8_t popup_points;       /**< Points behind the label (picks its color). */
-    char popup_text[12];        /**< Label text, e.g. "+10" or "360!". */
+    char popup_text[12];        /**< Label text, e.g. "+10". */
+    char headline[12];          /**< Big message: "360!", "OUTRAN IT!" or "BURIED!". */
+    float headline_life;        /**< Remaining fraction 0..1; 0 hides it. */
     float jump_height;          /**< Pixels above the snow; 0 on the ground. */
     bool airborne;
     bool boosting;              /**< A cleared pine is speeding the run up. */
@@ -151,6 +170,12 @@ typedef struct {
     float spin_angle;           /**< Degrees turned so far in the current spin. */
     uint32_t spins;             /**< 360s landed this run. */
     bool stumbling;             /**< Tripped over a dog: slower for a moment. */
+    app_game_avalanche_t avalanche;
+    float avalanche_y;          /**< Screen y of the front's leading edge while it is on screen. */
+    float avalanche_left;       /**< Fraction 0..1 of the chase still to survive. */
+    uint32_t avalanches;        /**< Avalanches started this run. */
+    app_game_rescue_t rescue;
+    bool buried;                /**< The run ended under the avalanche. */
     float wobble;               /**< Degrees the stumbling skier rocks by. */
     app_game_flake_t shower[APP_GAME_MAX_SHOWER];
 } app_game_world_t;
@@ -176,8 +201,8 @@ void app_game_set_pointer(app_game_handle_t handle, int32_t x, int32_t y, bool p
  * that stays stable while the finger is down. The first finger that did not
  * start on a button steers; a press on JUMP jumps and never steers. */
 void app_game_set_touch(app_game_handle_t handle, int32_t track, int32_t x, int32_t y, bool pressed);
-/** JUMP button, joystick A or Space: jump if skiing on the ground, or start a
- * 360 spin during a ramp jump. */
+/** JUMP button, joystick A or Space: jump if skiing on the ground, start a 360
+ * spin during a ramp jump, or leap off the avalanche during a surf rescue. */
 void app_game_jump(app_game_handle_t handle);
 /** Report the latest accelerometer sample in g. The grip held when a run starts
  * (or resumes) counts as level. NULL handle is a no-op. */
