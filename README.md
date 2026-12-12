@@ -65,7 +65,7 @@ Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) 
 ### Rules
 
 - Pass between the red and the blue flag of a gate for 10 points.
-- A gate appears after every 20 objects, and the slope speeds up a little after each one.
+- The slope starts at 160 px/s. A gate appears after every 20 objects, and the slope speeds up by 3 px/s after each one, up to 300 px/s.
 - Snow bumps are scenery. Trees end the run, unless you jump over them: a pine passing under the skier gives +5, a snow shower and a 2 s speed boost. Landing on a pine is a crash.
 - The best score is kept until the board restarts.
 
@@ -91,6 +91,8 @@ python mosaico.py game sim --project projects/snowline --headless --frames 2400 
     --scenario projects/snowline/tests/weave_and_crash.json
 python mosaico.py game sim --project projects/snowline --headless --frames 240 \
     --scenario projects/snowline/tests/tilt_and_pause.json
+python mosaico.py game sim --project projects/snowline --headless --frames 240 \
+    --scenario projects/snowline/tests/steer_and_jump.json
 ```
 
 The RNG uses a fixed seed, so the same inputs always produce the same run.
