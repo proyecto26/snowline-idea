@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-/* Snowline rules: the slope scrolls up past a skier held near the top of the
- * screen. Trees end the run, snow bumps are scenery, and passing between the
+/* Snowline rules: the slope scrolls up past a skier held in the upper part
+ * of the screen. Trees end the run, snow bumps are scenery, and passing between the
  * two flags of a gate scores. Pure C, no rendering. */
 #include <math.h>
 #include <stdlib.h>
@@ -8,7 +8,7 @@
 #include "include/app_game.h"
 
 /* Layout, in pixels. */
-#define SKIER_Y              150.0f
+#define SKIER_Y              200.0f  /* Low enough to read the skier, clear of the HUD and JUMP. */
 #define SKIER_MIN_X          16.0f
 #define SPAWN_MARGIN_Y       24.0f   /* New objects start below the bottom edge. */
 #define GATE_EDGE_MARGIN     16.0f
@@ -16,8 +16,8 @@
 #define DESPAWN_Y            (-40.0f)
 
 /* Motion, in pixels per second. */
-#define START_SCROLL         120.0f
-#define MAX_SCROLL           240.0f
+#define START_SCROLL         160.0f
+#define MAX_SCROLL           300.0f
 #define SCROLL_STEP          3.0f    /* Added after every gate. */
 #define STEER_GAIN           3.0f    /* Lateral speed per pixel of distance, 1/s. */
 #define SKIER_MAX_SPEED      360.0f

@@ -3,6 +3,7 @@
  *   mkdir -p build-test && cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_game/include \
  *      tests/model_test.c components/app_game/app_game.c -lm -o build-test/model_test && build-test/model_test */
 #include <math.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include "app_game.h"
 
@@ -10,25 +11,42 @@
 
 static const app_game_config_t CONFIG = {480, 480, 30, 0x534E4F57U};
 
-/* Aim for the next gate's centre, sidestepping trees just below the skier. */
+static bool is_obstacle(const app_game_item_t *it)
+{
+    return it->alive && it->kind == APP_GAME_ITEM_TREE;
+}
+
+/* Aim for the next gate's centre through a lane free of obstacles: a lane is
+ * unsafe if something is near it ahead, or if reaching it cuts across
+ * something about to reach the skier. */
 static float autopilot_x(const app_game_world_t *w)
 {
-    float target = w->skier.x, best_y = 1e9f;
+    float goal = w->skier.x, best_y = 1e9f;
     for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
         const app_game_item_t *it = &w->items[i];
         if (it->alive && it->kind == APP_GAME_ITEM_GATE && !it->passed &&
                 it->pos.y > w->skier.y && it->pos.y < best_y) {
             best_y = it->pos.y;
-            target = it->pos.x + APP_GAME_GATE_WIDTH * 0.5f;
+            goal = it->pos.x + APP_GAME_GATE_WIDTH * 0.5f;
         }
     }
-    /* Repeat: stepping around one tree can land on another. */
-    for (int pass = 0; pass < 4; ++pass)
-    for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
-        const app_game_item_t *it = &w->items[i];
-        if (it->alive && it->kind == APP_GAME_ITEM_TREE && it->pos.y > w->skier.y &&
-                it->pos.y - w->skier.y < 110.0f && fabsf(it->pos.x - target) < 26.0f) {
-            target = it->pos.x + (target >= it->pos.x ? 34.0f : -34.0f);
+    float target = w->skier.x, best_cost = 1e9f;
+    for (float x = 24.0f; x <= 456.0f; x += 4.0f) {
+        float cost = fabsf(x - goal) + 0.5f * fabsf(x - w->skier.x);
+        const float lo = fminf(w->skier.x, x) - 14.0f, hi = fmaxf(w->skier.x, x) + 14.0f;
+        for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
+            const app_game_item_t *it = &w->items[i];
+            const float dy = it->pos.y - w->skier.y;
+            if (!is_obstacle(it) || dy < -12.0f || dy > 150.0f) {
+                continue;
+            }
+            if (fabsf(it->pos.x - x) < 24.0f || (dy < 40.0f && it->pos.x > lo && it->pos.x < hi)) {
+                cost += 10000.0f - 20.0f * dy;
+            }
+        }
+        if (cost < best_cost) {
+            best_cost = cost;
+            target = x;
         }
     }
     return target;
@@ -50,7 +68,7 @@ static int test_gates_score(void)
            (unsigned long)w->gates, (unsigned long)w->score, w->scroll_speed);
     CHECK(w->gates >= 3);
     CHECK(w->score == 10U * w->gates);
-    CHECK(w->scroll_speed > 120.0f);
+    CHECK(w->scroll_speed > 160.0f);
     app_game_destroy(&g);
     return 0;
 }
@@ -284,12 +302,12 @@ static int test_pause_during_crash(void)
     return 0;
 }
 
-static const app_game_item_t *next_tree(const app_game_world_t *w)
+static const app_game_item_t *next_tree(const app_game_world_t *w, float min_dy)
 {
     const app_game_item_t *best = NULL;
     for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
         const app_game_item_t *it = &w->items[i];
-        if (it->alive && it->kind == APP_GAME_ITEM_TREE && !it->passed && it->pos.y > w->skier.y &&
+        if (it->alive && it->kind == APP_GAME_ITEM_TREE && !it->passed && it->pos.y - w->skier.y > min_dy &&
                 (!best || it->pos.y < best->pos.y)) {
             best = it;
         }
@@ -302,7 +320,7 @@ static int run_to_pine(app_game_handle_t g, float lead, int max_ticks)
 {
     const app_game_world_t *w = app_game_world(g);
     for (int t = 0; t < max_ticks && w->phase == APP_GAME_PHASE_PLAY; ++t) {
-        const app_game_item_t *tree = next_tree(w);
+        const app_game_item_t *tree = next_tree(w, lead - 6.0f);
         if (tree) {
             app_game_set_touch(g, 7, (int32_t)tree->pos.x, 300, true);
             if (!w->airborne && tree->pos.y - w->skier.y <= lead && tree->pos.y - w->skier.y > lead - 6.0f &&
