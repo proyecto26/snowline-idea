@@ -50,6 +50,7 @@ On a blank or unverified board run `python mosaico.py recover` first.
 |:-------|:--------|
 | Start a run | Tap **TAP TO SKI** |
 | Steer | Drag a finger left or right, or tilt the board |
+| Jump | **JUMP** button at the bottom right (one finger can steer while another jumps), joystick **A**, or Space in the simulator |
 | Turn tilt on or off | **TILT** button on the title screen or in the pause menu |
 | Use a joystick | **PAD** button on the title screen or in the pause menu |
 | Pause | Pause button at the top right |
@@ -65,7 +66,7 @@ Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) 
 
 - Pass between the red and the blue flag of a gate for 10 points.
 - A gate appears after every 20 objects, and the slope speeds up a little after each one.
-- Snow bumps are scenery. Trees end the run.
+- Snow bumps are scenery. Trees end the run, unless you jump over them: a pine passing under the skier gives +5, a snow shower and a 2 s speed boost. Landing on a pine is a crash.
 - The best score is kept until the board restarts.
 
 ---
@@ -112,6 +113,7 @@ snowline/
 ├── tests/
 │   ├── model_test.c               # Host unit tests for the rules
 │   ├── weave_and_crash.json       # Simulator replay
+│   ├── steer_and_jump.json        # Two-finger replay: steer and JUMP
 │   └── tilt_and_pause.json        # Simulator replay
 ├── docs/snowline.gif
 ├── game.sim.json                  # Sources shared by the Host simulator and firmware

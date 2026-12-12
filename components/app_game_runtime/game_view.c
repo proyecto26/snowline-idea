@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 /* Snowline drawing: vector primitives only, no texture assets. Everything is
  * read from the model's world view; nothing here changes game state. */
+#include <math.h>
 #include <stdbool.h>
 #include "private/game_view.h"
 #include "raylib_lite_raylib.h"
@@ -111,9 +112,11 @@ static void draw_item(const app_game_item_t *item)
 /* Skier seen from behind, heading down the slope; lean angles the skis. */
 static void draw_skier(const app_game_world_t *w)
 {
-    const float x = w->skier.x, y = w->skier.y;
+    /* In the air the shadow stays on the snow, shrinking with height. */
+    const float h = w->jump_height;
+    DrawEllipse((int)w->skier.x + 3, (int)w->skier.y + 2, 10.0f - h * 0.2f, 3.0f, SHADOW);
+    const float x = w->skier.x, y = w->skier.y - h;
     const float slant = 7.0f * (float)w->lean;
-    DrawEllipse((int)x + 3, (int)y + 2, 10.0f, 3.0f, SHADOW);
     DrawLineEx((Vector2){x - 4 - slant * 0.5f, y - 7}, (Vector2){x - 4 + slant, y + 8}, 3.0f, SKI);
     DrawLineEx((Vector2){x + 4 - slant * 0.5f, y - 7}, (Vector2){x + 4 + slant, y + 8}, 3.0f, SKI);
     DrawLine((int)x - 9, (int)y - 16, (int)(x - 12 + slant), (int)y + 2, POLE);
@@ -170,8 +173,50 @@ static void draw_actors(const app_game_world_t *w)
         draw_crash(w);
     }
     if (w->popup_life > 0.0f) {
-        DrawText("+10", (int)w->popup.x - 14, (int)w->popup.y, 20, Fade(FLAG_RED, w->popup_life));
+        DrawText(TextFormat("+%u", (unsigned)w->popup_points), (int)w->popup.x - 14, (int)w->popup.y, 20,
+                 Fade(w->popup_points == 10U ? FLAG_RED : PINE, w->popup_life));
     }
+}
+
+static void draw_shower(const app_game_world_t *w)
+{
+    for (int i = 0; i < APP_GAME_MAX_SHOWER; ++i) {
+        const app_game_flake_t *f = &w->shower[i];
+        if (f->life > 0.0f) {
+            DrawCircle((int)f->pos.x, (int)f->pos.y, 2.0f, Fade(FROST, f->life));
+        }
+    }
+}
+
+/* Speed lines streaming uphill from the skier while a boost lasts. */
+static void draw_boost(const app_game_world_t *w)
+{
+    if (!w->boosting || w->phase != APP_GAME_PHASE_PLAY) {
+        return;
+    }
+    const int x = (int)w->skier.x, y = (int)(w->skier.y - w->jump_height);
+    const int phase = (int)(w->tick % 6U) * 3;
+    for (int i = -1; i <= 1; ++i) {
+        DrawLine(x + i * 9, y - 34 - phase, x + i * 9, y - 54 - phase, Fade(TRACK, 0.9f));
+    }
+}
+
+/* Round JUMP button, bottom right: a ski under a double up-chevron and a label. */
+static void draw_jump_button(const app_game_world_t *w)
+{
+    const int cx = APP_GAME_JUMP_BUTTON_X, cy = APP_GAME_JUMP_BUTTON_Y;
+    const float r = (float)APP_GAME_JUMP_BUTTON_R;
+    const Color ink = w->airborne ? Fade(TEXT_MAIN, 0.45f) : TEXT_MAIN;
+    DrawCircle(cx, cy + 3, r, Fade(NAVY, 0.35f));
+    DrawCircle(cx, cy, r, Fade(NAVY, w->airborne ? 0.6f : 0.88f));
+    DrawCircleLines(cx, cy, r - 2.0f, Fade(TEXT_ACCENT, w->airborne ? 0.4f : 0.9f));
+    for (int i = 0; i < 2; ++i) {
+        const float y = (float)cy - 20.0f + 9.0f * (float)i;
+        DrawLineEx((Vector2){(float)cx - 11, y + 8}, (Vector2){(float)cx, y}, 3.0f, i ? ink : Fade(ink, 0.6f));
+        DrawLineEx((Vector2){(float)cx, y}, (Vector2){(float)cx + 11, y + 8}, 3.0f, i ? ink : Fade(ink, 0.6f));
+    }
+    DrawLineEx((Vector2){(float)cx - 14, (float)cy + 4}, (Vector2){(float)cx + 14, (float)cy + 4}, 3.0f, TEXT_ACCENT);
+    DrawText("JUMP", cx - MeasureText("JUMP", 12) / 2, cy + 13, 12, ink);
 }
 
 static void draw_hud(const app_game_world_t *w, int width)
@@ -249,7 +294,7 @@ static void draw_title_card(const app_game_world_t *w, int width, int height)
     } else {
         text_centered(w->tilt_enabled ? "Tilt or drag to steer." : "Drag to steer the skier.", CARD_Y + 80, 20,
                       TEXT_MAIN, width);
-        text_centered("Ski between the flags!", CARD_Y + 106, 20, TEXT_MAIN, width);
+        text_centered("Ski the gates, JUMP the pines!", CARD_Y + 106, 20, TEXT_MAIN, width);
     }
     if (w->best > 0) {
         text_centered(TextFormat("BEST %lu", (unsigned long)w->best), CARD_Y + 136, 20, TEXT_ACCENT, width);
@@ -273,6 +318,8 @@ void game_view_draw(const app_game_world_t *w, int width, int height)
     draw_slope(w, width, height);
     if (w->phase != APP_GAME_PHASE_MENU) {
         draw_actors(w);
+        draw_shower(w);
+        draw_boost(w);
     } else {
         /* Title scenery above and below the card. */
         draw_tree(70.0f, 70.0f);
@@ -288,6 +335,9 @@ void game_view_draw(const app_game_world_t *w, int width, int height)
         return;
     }
     draw_hud(w, width);
+    if (w->phase == APP_GAME_PHASE_PLAY && !w->paused) {
+        draw_jump_button(w);
+    }
     if (w->paused) {
         draw_pause_menu(w, width, height);
     }

@@ -52,6 +52,16 @@
 #define SKIS_SPIN_DEG_S      540.0f
 #define POPUP_LIFETIME_S     0.8f
 
+/* Jumps: airborne time, arc height, the pine bonus and its speed boost. */
+#define JUMP_TICKS           18      /* 0.6 s at 30 Hz. */
+#define JUMP_HEIGHT          22.0f
+#define PINE_POINTS          5U
+#define PINE_CLEAR_X         16.0f   /* Pine counts as jumped within this many px. */
+#define BOOST_TICKS          60      /* 2 s; a new pine refreshes it, never stacks. */
+#define BOOST_FACTOR         1.4f
+#define SHOWER_FLAKES        12
+#define SHOWER_LIFETIME_S    0.7f
+
 struct app_game {
     app_game_config_t config;
     app_game_world_t world;
@@ -59,9 +69,13 @@ struct app_game {
     float skier_vx;
     float target_x;
     float skis_vx;
-    int32_t pointer_x, pointer_y;
-    bool pointer_down;
-    bool press_latched;          /* Ignore a held press carried across screens. */
+    struct {
+        bool down;
+        bool latched;            /* Started on a button or carried across screens: never steers. */
+        int32_t id, x;
+    } touch[APP_GAME_MAX_TOUCHES];
+    uint8_t jump_ticks;
+    uint8_t boost_ticks;
     uint32_t rng;
     int32_t spawn_timer_ms;
     int32_t spawn_min_ms, spawn_max_ms;
@@ -92,6 +106,14 @@ static int32_t rng_between(app_game_handle_t g, int32_t lo, int32_t hi)
 static float clampf(float v, float lo, float hi)
 {
     return v < lo ? lo : (v > hi ? hi : v);
+}
+
+/* Fingers already down when the screen changes must not act on the new one. */
+static void latch_all(app_game_handle_t g)
+{
+    for (int i = 0; i < APP_GAME_MAX_TOUCHES; ++i) {
+        g->touch[i].latched = g->touch[i].down;
+    }
 }
 
 static app_game_item_t *free_item(app_game_handle_t g)
@@ -177,6 +199,12 @@ static void start_run(app_game_handle_t g)
     g->spawn_count = 0;
     g->spawn_timer_ms = SPAWN_MAX_MS;
     g->tilt_zero_x = g->tilt_x;   /* Calibrate: however it is held now is level. */
+    g->jump_ticks = 0;
+    g->boost_ticks = 0;
+    w->airborne = false;
+    w->boosting = false;
+    w->jump_height = 0.0f;
+    memset(w->shower, 0, sizeof(w->shower));
 }
 
 static float tilt_axis(float offset_g)
@@ -192,10 +220,17 @@ static float tilt_axis(float offset_g)
 static void steer_skier(app_game_handle_t g)
 {
     app_game_world_t *w = &g->world;
-    const bool touching = g->pointer_down && !g->press_latched;
+    int steer = -1;
+    for (int i = 0; i < APP_GAME_MAX_TOUCHES; ++i) {
+        if (g->touch[i].down && !g->touch[i].latched) {
+            steer = i;
+            break;
+        }
+    }
+    const bool touching = steer >= 0;
     const bool pad = w->pad_enabled && w->pad_status == APP_GAME_PAD_CONNECTED;
     if (touching) {
-        g->target_x = (float)g->pointer_x;
+        g->target_x = (float)g->touch[steer].x;
     }
     if (!touching && pad) {
         /* Joystick: the stick sets a target speed, like tilt. */
@@ -266,6 +301,66 @@ static void check_gate(app_game_handle_t g, app_game_item_t *gate, float previou
         w->popup.x = gate->pos.x + (float)APP_GAME_GATE_WIDTH * 0.5f;
         w->popup.y = w->skier.y - 24.0f;
         w->popup_life = 1.0f;
+        w->popup_points = (uint8_t)GATE_POINTS;
+    }
+}
+
+static void emit_shower(app_game_handle_t g, float x, float y)
+{
+    int left = SHOWER_FLAKES;
+    for (int i = 0; i < APP_GAME_MAX_SHOWER && left > 0; ++i) {
+        app_game_flake_t *f = &g->world.shower[i];
+        if (f->life <= 0.0f) {
+            f->pos.x = x + (float)rng_between(g, -12, 12);
+            f->pos.y = y - (float)rng_between(g, 10, 34);
+            f->vy = (float)rng_between(g, 20, 70);
+            f->life = 1.0f;
+            --left;
+        }
+    }
+}
+
+/* A pine that passes under the airborne skier counts once: points, a snow
+ * shower from its branches and a short speed boost (refreshed, not stacked). */
+static void clear_pine(app_game_handle_t g, app_game_item_t *tree, float previous_y)
+{
+    app_game_world_t *w = &g->world;
+    if (tree->passed || previous_y < w->skier.y || tree->pos.y >= w->skier.y ||
+            fabsf(tree->pos.x - w->skier.x) > PINE_CLEAR_X) {
+        return;
+    }
+    tree->passed = true;
+    w->score += PINE_POINTS;
+    g->boost_ticks = BOOST_TICKS;
+    w->boosting = true;
+    w->popup.x = tree->pos.x;
+    w->popup.y = w->skier.y - 30.0f;
+    w->popup_life = 1.0f;
+    w->popup_points = (uint8_t)PINE_POINTS;
+    emit_shower(g, tree->pos.x, tree->pos.y);
+}
+
+static void update_jump(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    if (g->jump_ticks > 0) {
+        --g->jump_ticks;
+        const float t = 1.0f - (float)g->jump_ticks / (float)JUMP_TICKS;
+        w->jump_height = JUMP_HEIGHT * sinf(3.14159265f * t);
+        w->airborne = g->jump_ticks > 0;
+        if (!w->airborne) {
+            w->jump_height = 0.0f;
+        }
+    }
+    if (g->boost_ticks > 0 && --g->boost_ticks == 0) {
+        w->boosting = false;
+    }
+    for (int i = 0; i < APP_GAME_MAX_SHOWER; ++i) {
+        app_game_flake_t *f = &w->shower[i];
+        if (f->life > 0.0f) {
+            f->pos.y += f->vy * g->dt;
+            f->life -= g->dt / SHOWER_LIFETIME_S;
+        }
     }
 }
 
@@ -288,8 +383,12 @@ static void update_items(app_game_handle_t g, float dy)
         }
         if (item->kind == APP_GAME_ITEM_GATE) {
             check_gate(g, item, previous_y);
-        } else if (item->kind == APP_GAME_ITEM_TREE && hits_tree(w, item)) {
-            crash(g);
+        } else if (item->kind == APP_GAME_ITEM_TREE) {
+            if (w->airborne) {
+                clear_pine(g, item, previous_y);   /* Sailing over: no collision. */
+            } else if (hits_tree(w, item)) {
+                crash(g);                          /* Includes landing on a pine. */
+            }
         }
     }
 }
@@ -304,7 +403,7 @@ static void update_crash(app_game_handle_t g, int32_t step_ms, float dy)
     g->crash_ms -= step_ms;
     if (g->crash_ms <= 0) {
         w->phase = APP_GAME_PHASE_OVER;
-        g->press_latched = g->pointer_down;
+        latch_all(g);
     }
 }
 
@@ -356,7 +455,7 @@ void app_game_reset(app_game_handle_t game)
     w->skier.x = (float)game->config.width * 0.5f;
     w->skier.y = SKIER_Y;
     game->rng = game->config.seed ? game->config.seed : 0x2545F491U;
-    game->press_latched = game->pointer_down;
+    latch_all(game);
 }
 
 void app_game_set_paused(app_game_handle_t game, bool paused)
@@ -376,7 +475,6 @@ static bool inside(int32_t x, int32_t y, int32_t bx, int32_t by, int32_t bw, int
 static void handle_pause_menu(app_game_handle_t game, int32_t x, int32_t y)
 {
     const int32_t bx = APP_GAME_MENU_BUTTON_X, bw = APP_GAME_MENU_BUTTON_W, bh = APP_GAME_MENU_BUTTON_H;
-    game->press_latched = true;
     if (inside(x, y, bx, APP_GAME_MENU_RESUME_Y, bw, bh)) {
         game->tilt_zero_x = game->tilt_x;
         game->world.paused = false;
@@ -392,26 +490,21 @@ static void handle_pause_menu(app_game_handle_t game, int32_t x, int32_t y)
     }
 }
 
-void app_game_set_pointer(app_game_handle_t game, int32_t x, int32_t y, bool pressed)
+static bool on_jump_button(int32_t x, int32_t y)
 {
-    if (!game) {
-        return;
-    }
-    const int32_t max_x = game->config.width - 1, max_y = game->config.height - 1;
-    game->pointer_x = x < 0 ? 0 : (x > max_x ? max_x : x);
-    game->pointer_y = y < 0 ? 0 : (y > max_y ? max_y : y);
-    const bool new_press = pressed && !game->pointer_down && !game->press_latched;
-    game->pointer_down = pressed;
-    if (!pressed) {
-        game->press_latched = false;
-    }
-    if (!new_press) {
-        return;
-    }
+    const int32_t dx = x - APP_GAME_JUMP_BUTTON_X, dy = y - APP_GAME_JUMP_BUTTON_Y;
+    return dx * dx + dy * dy <= APP_GAME_JUMP_BUTTON_R * APP_GAME_JUMP_BUTTON_R;
+}
+
+/* A new press: returns true when it hit a button (the finger must not steer). */
+static bool handle_press(app_game_handle_t game, int32_t x, int32_t y)
+{
     app_game_world_t *w = &game->world;
     if (w->paused) {
         handle_pause_menu(game, x, y);
-    } else if (w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER) {
+        return true;
+    }
+    if (w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER) {
         if (inside(x, y, APP_GAME_TILT_BUTTON_X, APP_GAME_TILT_BUTTON_Y,
                    APP_GAME_TILT_BUTTON_W, APP_GAME_TILT_BUTTON_H)) {
             w->tilt_enabled = !w->tilt_enabled;
@@ -420,11 +513,68 @@ void app_game_set_pointer(app_game_handle_t game, int32_t x, int32_t y, bool pre
             app_game_set_pad_enabled(game, !w->pad_enabled);
         } else {
             start_run(game);
+            return false;                /* The starting finger may steer right away. */
         }
-    } else if (inside(x, y, APP_GAME_PAUSE_BUTTON_X, APP_GAME_PAUSE_BUTTON_Y,
-                      APP_GAME_PAUSE_BUTTON_W, APP_GAME_PAUSE_BUTTON_H)) {
+        return true;
+    }
+    if (inside(x, y, APP_GAME_PAUSE_BUTTON_X, APP_GAME_PAUSE_BUTTON_Y,
+               APP_GAME_PAUSE_BUTTON_W, APP_GAME_PAUSE_BUTTON_H)) {
         w->paused = true;
-        game->press_latched = true;   /* This touch must not steer. */
+        return true;
+    }
+    if (w->phase == APP_GAME_PHASE_PLAY && on_jump_button(x, y)) {
+        app_game_jump(game);
+        return true;
+    }
+    return false;
+}
+
+void app_game_set_touch(app_game_handle_t game, int32_t track, int32_t x, int32_t y, bool pressed)
+{
+    if (!game) {
+        return;
+    }
+    const int32_t max_x = game->config.width - 1, max_y = game->config.height - 1;
+    x = x < 0 ? 0 : (x > max_x ? max_x : x);
+    y = y < 0 ? 0 : (y > max_y ? max_y : y);
+    int slot = -1;
+    for (int i = 0; i < APP_GAME_MAX_TOUCHES; ++i) {
+        if (game->touch[i].down && game->touch[i].id == track) {
+            slot = i;
+        }
+    }
+    for (int i = 0; slot < 0 && pressed && i < APP_GAME_MAX_TOUCHES; ++i) {
+        if (!game->touch[i].down) {
+            slot = i;                    /* A new finger takes a free slot. */
+            game->touch[i].latched = false;
+        }
+    }
+    if (slot < 0) {
+        return;                          /* Release of an unknown finger, or a third one. */
+    }
+    const bool new_press = pressed && !game->touch[slot].down;
+    game->touch[slot].id = track;
+    game->touch[slot].x = x;
+    game->touch[slot].down = pressed;
+    if (!pressed) {
+        game->touch[slot].latched = false;
+        return;
+    }
+    if (new_press && handle_press(game, x, y)) {
+        game->touch[slot].latched = true;
+    }
+}
+
+void app_game_set_pointer(app_game_handle_t game, int32_t x, int32_t y, bool pressed)
+{
+    app_game_set_touch(game, 0, x, y, pressed);
+}
+
+void app_game_jump(app_game_handle_t game)
+{
+    if (game && !game->world.paused && game->world.phase == APP_GAME_PHASE_PLAY && game->jump_ticks == 0) {
+        game->jump_ticks = JUMP_TICKS;
+        game->world.airborne = true;
     }
 }
 
@@ -469,6 +619,8 @@ static void pad_buttons(app_game_handle_t game, bool a_pressed, bool start_press
         w->paused = true;
     } else if (a_pressed && (w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER)) {
         start_run(game);
+    } else if (a_pressed && w->phase == APP_GAME_PHASE_PLAY) {
+        app_game_jump(game);
     }
 }
 
@@ -508,7 +660,7 @@ void app_game_update(app_game_handle_t game)
     if (w->phase != APP_GAME_PHASE_PLAY && w->phase != APP_GAME_PHASE_CRASH) {
         return;
     }
-    float dy = w->scroll_speed * game->dt;
+    float dy = w->scroll_speed * game->dt * (game->boost_ticks > 0 ? BOOST_FACTOR : 1.0f);
     if (w->phase == APP_GAME_PHASE_CRASH) {
         /* Brake to a stop so the wipeout stays on screen. */
         const float left = (float)(game->crash_ms - (CRASH_MS - CRASH_BRAKE_MS)) / (float)CRASH_BRAKE_MS;
@@ -516,7 +668,9 @@ void app_game_update(app_game_handle_t game)
     }
     if (w->phase == APP_GAME_PHASE_PLAY) {
         steer_skier(game);
-        push_trail(game);
+        if (!w->airborne) {
+            push_trail(game);            /* The tracks break while flying. */
+        }
     } else {
         update_crash(game, step_ms, dy);
     }
@@ -524,6 +678,10 @@ void app_game_update(app_game_handle_t game)
     game->spawn_timer_ms -= step_ms;
     if (game->spawn_timer_ms <= 0) {
         spawn_next(game);
+    }
+    update_jump(game);
+    for (int i = 0; i < APP_GAME_MAX_SHOWER; ++i) {
+        w->shower[i].pos.y -= dy;        /* Flakes stay with the slope. */
     }
     update_items(game, dy);
     if (w->popup_life > 0.0f) {
