@@ -37,6 +37,12 @@ static const Color PANTS       = {38, 52, 92, 255};
 static const Color SKIN        = {246, 196, 150, 255};
 static const Color HAT         = {255, 196, 32, 255};
 static const Color SKI         = {30, 30, 40, 255};
+/* Other skiers' jackets and hats, and the dogs' coats. */
+static const Color NPC_JACKET[4] = {{32, 164, 176, 255}, {132, 84, 204, 255}, {64, 172, 84, 255}, {250, 142, 40, 255}};
+static const Color NPC_HAT[4]    = {{250, 250, 250, 255}, {255, 120, 170, 255}, {30, 44, 90, 255}, {226, 58, 64, 255}};
+static const Color DOG_COAT[2]   = {{146, 94, 52, 255}, {44, 40, 46, 255}};
+static const Color DOG_DARK[2]   = {{102, 62, 34, 255}, {20, 18, 22, 255}};
+static const Color DOG_NOSE      = {20, 20, 20, 255};
 static const Color NAVY        = {18, 34, 64, 255};
 static const Color TEXT_MAIN   = {255, 255, 255, 255};
 static const Color TEXT_ACCENT = {255, 208, 64, 255};
@@ -117,7 +123,32 @@ static void draw_ramp(float x, float y)
     DrawLineEx((Vector2){x + 27, y + 1}, (Vector2){x + 27, y - 12}, 2.0f, RAMP_MARK);
 }
 
-static void draw_item(const app_game_item_t *item)
+static void draw_figure(float x, float y, int lean, float angle, Color jacket, Color hat);
+
+/* A small dog seen from the side, running along vx: four legs in a gallop,
+ * a tail that wags, and an ear that flops. `t` drives the animation. */
+static void draw_dog(const app_game_item_t *dog, uint32_t t)
+{
+    const float x = dog->pos.x, y = dog->pos.y;
+    const float dir = dog->vx < 0.0f ? -1.0f : 1.0f;
+    const Color coat = DOG_COAT[dog->variant % 2U], dark = DOG_DARK[dog->variant % 2U];
+    const float stride = (t / 3U) % 2U ? 3.0f : -3.0f;
+    DrawEllipse((int)x, (int)y + 1, 11.0f, 3.0f, SHADOW);
+    DrawLineEx((Vector2){x + 5 * dir, y - 6}, (Vector2){x + (5 + stride) * dir, y}, 2.0f, dark);
+    DrawLineEx((Vector2){x - 5 * dir, y - 6}, (Vector2){x - (5 + stride) * dir, y}, 2.0f, dark);
+    DrawLineEx((Vector2){x + 3 * dir, y - 6}, (Vector2){x + (3 - stride) * dir, y}, 2.0f, coat);
+    DrawLineEx((Vector2){x - 7 * dir, y - 6}, (Vector2){x - (7 - stride) * dir, y}, 2.0f, coat);
+    DrawEllipse((int)x, (int)y - 7, 9.0f, 4.0f, coat);
+    const float wag = (t / 2U) % 2U ? -4.0f : 2.0f;
+    DrawLineEx((Vector2){x - 8 * dir, y - 8}, (Vector2){x - 13 * dir, y - 13 + wag}, 2.0f, coat);
+    DrawCircle((int)(x + 9 * dir), (int)y - 11, 4.0f, coat);
+    DrawEllipse((int)(x + 13 * dir), (int)y - 10, 3.0f, 2.0f, coat);
+    DrawCircle((int)(x + 16 * dir), (int)y - 10, 1.0f, DOG_NOSE);
+    tri((Vector2){x + 7 * dir, y - 14}, (Vector2){x + 10 * dir, y - 14}, (Vector2){x + 6 * dir, y - 8}, dark);
+    DrawPixel((int)(x + 10 * dir), (int)y - 12, DOG_NOSE);
+}
+
+static void draw_item(const app_game_item_t *item, uint32_t tick)
 {
     const float x = item->pos.x, y = item->pos.y;
     switch (item->kind) {
@@ -126,6 +157,13 @@ static void draw_item(const app_game_item_t *item)
         break;
     case APP_GAME_ITEM_RAMP:
         draw_ramp(x, y);
+        break;
+    case APP_GAME_ITEM_SKIER:
+        DrawEllipse((int)x + 3, (int)y + 2, 10.0f, 3.0f, SHADOW);
+        draw_figure(x, y, item->lean, 0.0f, NPC_JACKET[item->variant % 4U], NPC_HAT[item->variant % 4U]);
+        break;
+    case APP_GAME_ITEM_DOG:
+        draw_dog(item, tick);
         break;
     case APP_GAME_ITEM_GATE:
     default:
@@ -181,7 +219,7 @@ static void draw_skier(const app_game_world_t *w)
     /* In the air the shadow stays on the snow, shrinking with height. */
     const float h = w->jump_height;
     DrawEllipse((int)w->skier.x + 3, (int)w->skier.y + 2, fmaxf(4.0f, 10.0f - h * 0.12f), 3.0f, SHADOW);
-    draw_figure(w->skier.x, w->skier.y - h, w->spinning ? 0 : w->lean, w->spin_angle, JACKET, HAT);
+    draw_figure(w->skier.x, w->skier.y - h, w->spinning ? 0 : w->lean, w->spin_angle + w->wobble, JACKET, HAT);
 }
 
 static void draw_crash(const app_game_world_t *w)
@@ -221,7 +259,7 @@ static void draw_actors(const app_game_world_t *w)
     }
     for (int i = 0; i < count; ++i) {
         if (list[i].item) {
-            draw_item(list[i].item);
+            draw_item(list[i].item, w->tick);
         } else {
             draw_skier(w);
         }

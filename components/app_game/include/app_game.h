@@ -36,6 +36,8 @@ typedef enum {
     APP_GAME_ITEM_TREE = 0,
     APP_GAME_ITEM_RAMP,    /**< Packed-snow ramp; pos is its lip. Riding over it launches a big jump. */
     APP_GAME_ITEM_GATE,    /**< Pair of flags; pos is the left flag. */
+    APP_GAME_ITEM_SKIER,   /**< Another skier, slower than you, weaving; hitting one is a crash. */
+    APP_GAME_ITEM_DOG,     /**< A dog running across the slope; hitting one makes you stumble. */
 } app_game_item_kind_t;
 
 /** Sizes of the fixed pools exposed in app_game_world_t. */
@@ -109,7 +111,13 @@ typedef struct {
     app_game_point_t pos;
     app_game_item_kind_t kind;
     bool alive;
-    bool passed;            /**< Gate scored or missed; pine already jumped. */
+    bool passed;            /**< Gate scored or missed; pine, skier or dog already jumped or hit. */
+    float vx;               /**< Dog: running speed in px/s, negative runs left. */
+    float downhill;         /**< Skier: own speed down the slope, px/s. */
+    float center_x;         /**< Skier: middle of the weave. */
+    float phase;            /**< Skier: weave phase in radians. */
+    int8_t lean;            /**< Skier: -1 left, 0 straight, 1 right. */
+    uint8_t variant;        /**< Jacket or coat color index. */
 } app_game_item_t;
 
 /** Read-only world view for rendering; valid until the next mutating call. */
@@ -142,6 +150,8 @@ typedef struct {
     bool spinning;              /**< A 360 is under way; landing now is a crash. */
     float spin_angle;           /**< Degrees turned so far in the current spin. */
     uint32_t spins;             /**< 360s landed this run. */
+    bool stumbling;             /**< Tripped over a dog: slower for a moment. */
+    float wobble;               /**< Degrees the stumbling skier rocks by. */
     app_game_flake_t shower[APP_GAME_MAX_SHOWER];
 } app_game_world_t;
 

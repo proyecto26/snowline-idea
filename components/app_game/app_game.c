@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /* Snowline rules: the slope scrolls up past a skier held in the upper part
- * of the screen. Trees end the run, ramps launch big jumps, and passing between
- * the two flags of a gate scores. Pure C, no rendering. */
+ * of the screen. Trees and other skiers end the run, dogs trip you up, ramps
+ * launch big jumps, and passing between the two flags of a gate scores.
+ * Pure C, no rendering. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,7 +41,11 @@
 #define GATE_EVERY           20      /* Objects between gates. */
 #define SPAWN_ROLL           48U     /* Each slot rolls 0..47 to pick what appears. */
 #define TREE_ROLLS           32U     /* Two thirds of the slots are pines. */
-#define RAMP_ROLLS           3U      /* One ramp in 16 slots; the rest is open snow. */
+#define RAMP_ROLLS           3U      /* One ramp in 16 slots. */
+#define SKIER_ROLLS          3U      /* One other skier in 16 slots. */
+#define DOG_ROLLS            2U      /* One dog in 24 slots; the rest is open snow. */
+#define GATE_KEEP_Y          80.0f   /* No skier or dog starts this close to a gate. */
+#define GATE_KEEP_SLOTS      3U      /* Nor in the last slots before a gate is due. */
 #define GATE_PAUSE_MS        500     /* Extra gap after a gate. */
 
 /* Hit boxes, half extents around each anchor. */
@@ -51,6 +56,11 @@
 #define GATE_INSET           4.0f    /* Passing must clear the poles by this much. */
 #define RAMP_HALF_W          20.0f   /* The skier's feet must cross the lip within this. */
 #define GATE_CLEAR_X         24.0f   /* Objects this close to a new gate's span are removed. */
+#define NPC_HALF_W           6.0f
+#define NPC_HALF_H           5.0f
+#define DOG_HALF_W           9.0f
+#define DOG_HALF_H           4.0f
+#define CLEAR_X              16.0f   /* Anything counts as jumped within this many px. */
 
 #define GATE_POINTS          10U
 #define CRASH_MS             3000
@@ -67,6 +77,24 @@
 #define BOOST_FACTOR         1.4f
 #define SHOWER_FLAKES        12
 #define SHOWER_LIFETIME_S    0.7f
+
+/* Other skiers: own downhill speed (always below START_SCROLL) and a weave. */
+#define NPC_SPEED_MIN        70
+#define NPC_SPEED_MAX        110
+#define NPC_WEAVE_PX         26.0f
+#define NPC_WEAVE_RAD_S      3.14159265f   /* Half a weave per second each way. */
+#define NPC_DODGE_SPEED      220.0f  /* Sidestep around gates and pines, px/s. */
+#define NPC_DODGE_AHEAD      140.0f  /* Looks this far down the slope. */
+#define NPC_POINTS           5U
+
+/* Dogs run straight across; a hit trips the skier and scares the dog off. */
+#define DOG_SPEED_MIN        70
+#define DOG_SPEED_MAX        110
+#define DOG_FLEE             2.0f    /* A startled dog runs this much faster. */
+#define DOG_POINTS           10U
+#define STUMBLE_TICKS        24      /* 0.8 s at 30 Hz. */
+#define STUMBLE_SLOW         0.5f    /* Slope speed while stumbling. */
+#define STUMBLE_WOBBLE_DEG   22.0f
 
 /* Ramp jumps and the 360 spin. */
 #define RAMP_JUMP_TICKS      36      /* 1.2 s at 30 Hz. */
@@ -90,6 +118,7 @@ struct app_game {
     uint8_t jump_total;          /* Length of the current jump, ticks. */
     float jump_peak;             /* Height of the current jump, px. */
     uint8_t spin_ticks;
+    uint8_t stumble_ticks;
     uint8_t boost_ticks;
     uint32_t rng;
     int32_t spawn_timer_ms;
@@ -143,8 +172,8 @@ static app_game_item_t *free_item(app_game_handle_t g)
 
 static void place_item(app_game_item_t *item, app_game_item_kind_t kind, float x, float y)
 {
+    memset(item, 0, sizeof(*item));
     item->alive = true;
-    item->passed = false;
     item->kind = kind;
     item->pos.x = x;
     item->pos.y = y;
@@ -171,6 +200,40 @@ static void spawn_gate(app_game_handle_t g, float y)
     }
 }
 
+/* Skiers and dogs keep off gates: none starts near one on screen or just
+ * before the next one is due. */
+static bool near_gate(app_game_handle_t g, float y)
+{
+    const uint32_t to_gate = GATE_EVERY - g->spawn_count % GATE_EVERY;
+    if (to_gate <= GATE_KEEP_SLOTS) {
+        return true;
+    }
+    for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
+        const app_game_item_t *it = &g->world.items[i];
+        if (it->alive && it->kind == APP_GAME_ITEM_GATE && fabsf(it->pos.y - y) < GATE_KEEP_Y) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void spawn_skier(app_game_handle_t g, app_game_item_t *item, float x, float y)
+{
+    place_item(item, APP_GAME_ITEM_SKIER, clampf(x, 50.0f, (float)g->config.width - 50.0f), y);
+    item->center_x = item->pos.x;
+    item->downhill = (float)rng_between(g, NPC_SPEED_MIN, NPC_SPEED_MAX);
+    item->phase = (float)rng_between(g, 0, 628) / 100.0f;
+    item->variant = (uint8_t)rng_between(g, 0, 3);
+}
+
+static void spawn_dog(app_game_handle_t g, app_game_item_t *item, float x, float y)
+{
+    place_item(item, APP_GAME_ITEM_DOG, clampf(x, 40.0f, (float)g->config.width - 40.0f), y);
+    const float speed = (float)rng_between(g, DOG_SPEED_MIN, DOG_SPEED_MAX);
+    item->vx = rng_next(g) % 2U ? speed : -speed;
+    item->variant = (uint8_t)(rng_next(g) % 2U);
+}
+
 static void spawn_next(app_game_handle_t g)
 {
     app_game_world_t *w = &g->world;
@@ -193,6 +256,12 @@ static void spawn_next(app_game_handle_t g)
     } else if (item && roll < TREE_ROLLS + RAMP_ROLLS) {
         /* Ramps stay fully on screen so their lip can be reached. */
         place_item(item, APP_GAME_ITEM_RAMP, clampf(x, 40.0f, (float)g->config.width - 40.0f), y);
+    } else if (item && roll < TREE_ROLLS + RAMP_ROLLS + SKIER_ROLLS + DOG_ROLLS && !near_gate(g, y)) {
+        if (roll < TREE_ROLLS + RAMP_ROLLS + SKIER_ROLLS) {
+            spawn_skier(g, item, x, y);
+        } else {
+            spawn_dog(g, item, x, y);
+        }
     }
     g->spawn_timer_ms = rng_between(g, g->spawn_min_ms, g->spawn_max_ms);
 }
@@ -220,6 +289,7 @@ static void start_run(app_game_handle_t g)
     g->jump_ticks = 0;
     g->jump_total = 0;
     g->spin_ticks = 0;
+    g->stumble_ticks = 0;
     g->boost_ticks = 0;
     w->airborne = false;
     w->boosting = false;
@@ -227,6 +297,8 @@ static void start_run(app_game_handle_t g)
     w->spinning = false;
     w->spin_angle = 0.0f;
     w->spins = 0;
+    w->stumbling = false;
+    w->wobble = 0.0f;
     w->jump_height = 0.0f;
     memset(w->shower, 0, sizeof(w->shower));
 }
@@ -352,16 +424,25 @@ static void emit_shower(app_game_handle_t g, float x, float y)
     }
 }
 
+/* Something passing under the airborne skier, counted once. */
+static bool jumped_over(const app_game_world_t *w, app_game_item_t *item, float previous_y, float clear_x)
+{
+    if (item->passed || previous_y < w->skier.y || item->pos.y >= w->skier.y ||
+            fabsf(item->pos.x - w->skier.x) > clear_x) {
+        return false;
+    }
+    item->passed = true;
+    return true;
+}
+
 /* A pine that passes under the airborne skier counts once: points, a snow
  * shower from its branches and a short speed boost (refreshed, not stacked). */
 static void clear_pine(app_game_handle_t g, app_game_item_t *tree, float previous_y)
 {
     app_game_world_t *w = &g->world;
-    if (tree->passed || previous_y < w->skier.y || tree->pos.y >= w->skier.y ||
-            fabsf(tree->pos.x - w->skier.x) > PINE_CLEAR_X) {
+    if (!jumped_over(w, tree, previous_y, PINE_CLEAR_X)) {
         return;
     }
-    tree->passed = true;
     w->score += PINE_POINTS;
     g->boost_ticks = BOOST_TICKS;
     w->boosting = true;
@@ -411,12 +492,88 @@ static void update_jump(app_game_handle_t g)
     if (g->boost_ticks > 0 && --g->boost_ticks == 0) {
         w->boosting = false;
     }
+    if (g->stumble_ticks > 0) {
+        --g->stumble_ticks;
+        const float left = (float)g->stumble_ticks / (float)STUMBLE_TICKS;
+        w->wobble = STUMBLE_WOBBLE_DEG * left * sinf((float)g->stumble_ticks * 0.9f);
+        w->stumbling = g->stumble_ticks > 0;
+    }
     for (int i = 0; i < APP_GAME_MAX_SHOWER; ++i) {
         app_game_flake_t *f = &w->shower[i];
         if (f->life > 0.0f) {
             f->pos.y += f->vy * g->dt;
             f->life -= g->dt / SHOWER_LIFETIME_S;
         }
+    }
+}
+
+static bool overlaps(const app_game_world_t *w, const app_game_item_t *it, float half_w, float half_h)
+{
+    return fabsf(it->pos.x - w->skier.x) < half_w + SKIER_HALF_W &&
+           fabsf(it->pos.y - w->skier.y) < half_h + SKIER_HALF_H;
+}
+
+/* Another skier weaves around its own line and shifts that line aside when a
+ * gate or a pine is coming up on it. */
+static void move_skier(app_game_handle_t g, app_game_item_t *npc)
+{
+    const app_game_world_t *w = &g->world;
+    npc->pos.y += npc->downhill * g->dt;
+    for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
+        const app_game_item_t *it = &w->items[i];
+        const float ahead = it->pos.y - npc->pos.y;
+        if (!it->alive || ahead < -30.0f || ahead > NPC_DODGE_AHEAD) {
+            continue;
+        }
+        float lo, hi;
+        if (it->kind == APP_GAME_ITEM_GATE) {
+            lo = it->pos.x - NPC_WEAVE_PX - 16.0f;
+            hi = it->pos.x + (float)APP_GAME_GATE_WIDTH + NPC_WEAVE_PX + 16.0f;
+        } else if (it->kind == APP_GAME_ITEM_TREE && ahead > 0.0f && ahead < 60.0f) {
+            lo = it->pos.x - 22.0f - NPC_WEAVE_PX;
+            hi = it->pos.x + 22.0f + NPC_WEAVE_PX;
+        } else {
+            continue;
+        }
+        if (npc->center_x > lo && npc->center_x < hi) {
+            const float step = NPC_DODGE_SPEED * g->dt;
+            const bool go_left = npc->center_x - lo < hi - npc->center_x ? lo > 40.0f : hi > (float)g->config.width - 40.0f;
+            npc->center_x += go_left ? -step : step;
+        }
+    }
+    npc->center_x = clampf(npc->center_x, 40.0f, (float)g->config.width - 40.0f);
+    npc->phase += NPC_WEAVE_RAD_S * g->dt;
+    const float swing = cosf(npc->phase);
+    npc->pos.x = npc->center_x + NPC_WEAVE_PX * sinf(npc->phase);
+    npc->lean = swing > 0.35f ? 1 : (swing < -0.35f ? -1 : 0);
+}
+
+static void hit_skier(app_game_handle_t g, app_game_item_t *npc, float previous_y)
+{
+    app_game_world_t *w = &g->world;
+    if (w->airborne) {
+        if (jumped_over(w, npc, previous_y, CLEAR_X)) {
+            w->score += NPC_POINTS;
+            show_popup(g, npc->pos.x, w->skier.y - 30.0f, (uint8_t)NPC_POINTS, "+5");
+        }
+    } else if (!npc->passed && overlaps(w, npc, NPC_HALF_W, NPC_HALF_H)) {
+        crash(g);
+    }
+}
+
+static void hit_dog(app_game_handle_t g, app_game_item_t *dog, float previous_y)
+{
+    app_game_world_t *w = &g->world;
+    if (w->airborne) {
+        if (jumped_over(w, dog, previous_y, CLEAR_X)) {
+            w->score += DOG_POINTS;
+            show_popup(g, dog->pos.x, w->skier.y - 30.0f, (uint8_t)DOG_POINTS, "+10");
+        }
+    } else if (!dog->passed && overlaps(w, dog, DOG_HALF_W, DOG_HALF_H)) {
+        dog->passed = true;
+        dog->vx *= DOG_FLEE;
+        g->stumble_ticks = STUMBLE_TICKS;
+        w->stumbling = true;
     }
 }
 
@@ -430,7 +587,13 @@ static void update_items(app_game_handle_t g, float dy)
         }
         const float previous_y = item->pos.y;
         item->pos.y -= dy;
-        if (item->pos.y < DESPAWN_Y) {
+        if (item->kind == APP_GAME_ITEM_SKIER) {
+            move_skier(g, item);
+        } else if (item->kind == APP_GAME_ITEM_DOG) {
+            item->pos.x += item->vx * g->dt;
+        }
+        if (item->pos.y < DESPAWN_Y || item->pos.y > (float)g->config.height + 2.0f * SPAWN_MARGIN_Y ||
+                item->pos.x < -40.0f || item->pos.x > (float)g->config.width + 40.0f) {
             item->alive = false;
             continue;
         }
@@ -447,6 +610,10 @@ static void update_items(app_game_handle_t g, float dy)
                 launch(g, RAMP_JUMP_TICKS, RAMP_JUMP_HEIGHT);
                 w->ramp_air = true;
             }
+        } else if (item->kind == APP_GAME_ITEM_SKIER) {
+            hit_skier(g, item, previous_y);
+        } else if (item->kind == APP_GAME_ITEM_DOG) {
+            hit_dog(g, item, previous_y);
         } else if (item->kind == APP_GAME_ITEM_TREE) {
             if (w->airborne) {
                 clear_pine(g, item, previous_y);   /* Sailing over: no collision. */
@@ -731,7 +898,8 @@ void app_game_update(app_game_handle_t game)
     if (w->phase != APP_GAME_PHASE_PLAY && w->phase != APP_GAME_PHASE_CRASH) {
         return;
     }
-    float dy = w->scroll_speed * game->dt * (game->boost_ticks > 0 ? BOOST_FACTOR : 1.0f);
+    float dy = w->scroll_speed * game->dt * (game->boost_ticks > 0 ? BOOST_FACTOR : 1.0f) *
+               (game->stumble_ticks > 0 ? STUMBLE_SLOW : 1.0f);
     if (w->phase == APP_GAME_PHASE_CRASH) {
         /* Brake to a stop so the wipeout stays on screen. */
         const float left = (float)(game->crash_ms - (CRASH_MS - CRASH_BRAKE_MS)) / (float)CRASH_BRAKE_MS;
