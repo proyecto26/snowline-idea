@@ -34,7 +34,7 @@ typedef enum {
 
 typedef enum {
     APP_GAME_ITEM_TREE = 0,
-    APP_GAME_ITEM_BUMP,    /**< Snow bump: scenery, never collides. */
+    APP_GAME_ITEM_RAMP,    /**< Packed-snow ramp; pos is its lip. Riding over it launches a big jump. */
     APP_GAME_ITEM_GATE,    /**< Pair of flags; pos is the left flag. */
 } app_game_item_kind_t;
 
@@ -133,10 +133,15 @@ typedef struct {
     uint8_t trail_count;
     app_game_point_t popup;     /**< Score label position. */
     float popup_life;           /**< Remaining fraction 0..1; 0 hides it. */
-    uint8_t popup_points;       /**< Points shown by the label. */
+    uint8_t popup_points;       /**< Points behind the label (picks its color). */
+    char popup_text[12];        /**< Label text, e.g. "+10" or "360!". */
     float jump_height;          /**< Pixels above the snow; 0 on the ground. */
     bool airborne;
     bool boosting;              /**< A cleared pine is speeding the run up. */
+    bool ramp_air;              /**< In a big jump off a ramp: JUMP spins. */
+    bool spinning;              /**< A 360 is under way; landing now is a crash. */
+    float spin_angle;           /**< Degrees turned so far in the current spin. */
+    uint32_t spins;             /**< 360s landed this run. */
     app_game_flake_t shower[APP_GAME_MAX_SHOWER];
 } app_game_world_t;
 
@@ -161,7 +166,8 @@ void app_game_set_pointer(app_game_handle_t handle, int32_t x, int32_t y, bool p
  * that stays stable while the finger is down. The first finger that did not
  * start on a button steers; a press on JUMP jumps and never steers. */
 void app_game_set_touch(app_game_handle_t handle, int32_t track, int32_t x, int32_t y, bool pressed);
-/** Jump now if skiing and on the ground (JUMP button, joystick A, Space). */
+/** JUMP button, joystick A or Space: jump if skiing on the ground, or start a
+ * 360 spin during a ramp jump. */
 void app_game_jump(app_game_handle_t handle);
 /** Report the latest accelerometer sample in g. The grip held when a run starts
  * (or resumes) counts as level. NULL handle is a no-op. */

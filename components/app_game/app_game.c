@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 /* Snowline rules: the slope scrolls up past a skier held in the upper part
- * of the screen. Trees end the run, snow bumps are scenery, and passing between the
- * two flags of a gate scores. Pure C, no rendering. */
+ * of the screen. Trees end the run, ramps launch big jumps, and passing between
+ * the two flags of a gate scores. Pure C, no rendering. */
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "include/app_game.h"
@@ -37,6 +38,9 @@
 #define SPAWN_FLOOR_MS       90
 #define SPAWN_STEP_MS        6
 #define GATE_EVERY           20      /* Objects between gates. */
+#define SPAWN_ROLL           48U     /* Each slot rolls 0..47 to pick what appears. */
+#define TREE_ROLLS           32U     /* Two thirds of the slots are pines. */
+#define RAMP_ROLLS           3U      /* One ramp in 16 slots; the rest is open snow. */
 #define GATE_PAUSE_MS        500     /* Extra gap after a gate. */
 
 /* Hit boxes, half extents around each anchor. */
@@ -45,6 +49,8 @@
 #define TREE_HALF_W          5.0f
 #define TREE_HALF_H          4.0f
 #define GATE_INSET           4.0f    /* Passing must clear the poles by this much. */
+#define RAMP_HALF_W          20.0f   /* The skier's feet must cross the lip within this. */
+#define GATE_CLEAR_X         24.0f   /* Objects this close to a new gate's span are removed. */
 
 #define GATE_POINTS          10U
 #define CRASH_MS             3000
@@ -62,6 +68,12 @@
 #define SHOWER_FLAKES        12
 #define SHOWER_LIFETIME_S    0.7f
 
+/* Ramp jumps and the 360 spin. */
+#define RAMP_JUMP_TICKS      36      /* 1.2 s at 30 Hz. */
+#define RAMP_JUMP_HEIGHT     48.0f
+#define SPIN_TICKS           18      /* 0.6 s for a full turn. */
+#define SPIN_POINTS          25U
+
 struct app_game {
     app_game_config_t config;
     app_game_world_t world;
@@ -75,6 +87,9 @@ struct app_game {
         int32_t id, x;
     } touch[APP_GAME_MAX_TOUCHES];
     uint8_t jump_ticks;
+    uint8_t jump_total;          /* Length of the current jump, ticks. */
+    float jump_peak;             /* Height of the current jump, px. */
+    uint8_t spin_ticks;
     uint8_t boost_ticks;
     uint32_t rng;
     int32_t spawn_timer_ms;
@@ -135,7 +150,7 @@ static void place_item(app_game_item_t *item, app_game_item_kind_t kind, float x
     item->pos.y = y;
 }
 
-/* A gate keeps its opening fair: nearby trees inside its span are removed. */
+/* A gate keeps its opening fair: nearby objects inside its span are removed. */
 static void spawn_gate(app_game_handle_t g, float y)
 {
     const float max_x = (float)g->config.width - GATE_EDGE_MARGIN - (float)APP_GAME_GATE_WIDTH;
@@ -146,12 +161,12 @@ static void spawn_gate(app_game_handle_t g, float y)
     }
     place_item(gate, APP_GAME_ITEM_GATE, x, y);
     for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
-        app_game_item_t *tree = &g->world.items[i];
-        if (tree->alive && tree->kind == APP_GAME_ITEM_TREE &&
-                fabsf(tree->pos.y - y) < GATE_CLEAR_Y &&
-                tree->pos.x > x - 2.0f * TREE_HALF_W &&
-                tree->pos.x < x + (float)APP_GAME_GATE_WIDTH + 2.0f * TREE_HALF_W) {
-            tree->alive = false;
+        app_game_item_t *other = &g->world.items[i];
+        if (other->alive && other->kind != APP_GAME_ITEM_GATE &&
+                fabsf(other->pos.y - y) < GATE_CLEAR_Y &&
+                other->pos.x > x - GATE_CLEAR_X &&
+                other->pos.x < x + (float)APP_GAME_GATE_WIDTH + GATE_CLEAR_X) {
+            other->alive = false;
         }
     }
 }
@@ -170,11 +185,14 @@ static void spawn_next(app_game_handle_t g)
         g->spawn_timer_ms = GATE_PAUSE_MS;
         return;
     }
+    const uint32_t roll = rng_next(g) % SPAWN_ROLL;
+    const float x = (float)rng_between(g, -10, (int32_t)g->config.width + 10);
     app_game_item_t *item = free_item(g);
-    if (item) {
-        /* Two trees for every bump. */
-        const app_game_item_kind_t kind = rng_next(g) % 3U ? APP_GAME_ITEM_TREE : APP_GAME_ITEM_BUMP;
-        place_item(item, kind, (float)rng_between(g, -10, (int32_t)g->config.width + 10), y);
+    if (item && roll < TREE_ROLLS) {
+        place_item(item, APP_GAME_ITEM_TREE, x, y);
+    } else if (item && roll < TREE_ROLLS + RAMP_ROLLS) {
+        /* Ramps stay fully on screen so their lip can be reached. */
+        place_item(item, APP_GAME_ITEM_RAMP, clampf(x, 40.0f, (float)g->config.width - 40.0f), y);
     }
     g->spawn_timer_ms = rng_between(g, g->spawn_min_ms, g->spawn_max_ms);
 }
@@ -200,9 +218,15 @@ static void start_run(app_game_handle_t g)
     g->spawn_timer_ms = SPAWN_MAX_MS;
     g->tilt_zero_x = g->tilt_x;   /* Calibrate: however it is held now is level. */
     g->jump_ticks = 0;
+    g->jump_total = 0;
+    g->spin_ticks = 0;
     g->boost_ticks = 0;
     w->airborne = false;
     w->boosting = false;
+    w->ramp_air = false;
+    w->spinning = false;
+    w->spin_angle = 0.0f;
+    w->spins = 0;
     w->jump_height = 0.0f;
     memset(w->shower, 0, sizeof(w->shower));
 }
@@ -285,6 +309,16 @@ static void crash(app_game_handle_t g)
     }
 }
 
+static void show_popup(app_game_handle_t g, float x, float y, uint8_t points, const char *text)
+{
+    app_game_world_t *w = &g->world;
+    w->popup.x = x;
+    w->popup.y = y;
+    w->popup_life = 1.0f;
+    w->popup_points = points;
+    snprintf(w->popup_text, sizeof(w->popup_text), "%s", text);
+}
+
 /* A gate scores when its flags cross the skier's line with the skier between them. */
 static void check_gate(app_game_handle_t g, app_game_item_t *gate, float previous_y)
 {
@@ -298,10 +332,8 @@ static void check_gate(app_game_handle_t g, app_game_item_t *gate, float previou
     if (w->skier.x > left && w->skier.x < right) {
         w->score += GATE_POINTS;
         ++w->gates;
-        w->popup.x = gate->pos.x + (float)APP_GAME_GATE_WIDTH * 0.5f;
-        w->popup.y = w->skier.y - 24.0f;
-        w->popup_life = 1.0f;
-        w->popup_points = (uint8_t)GATE_POINTS;
+        show_popup(g, gate->pos.x + (float)APP_GAME_GATE_WIDTH * 0.5f, w->skier.y - 24.0f,
+                   (uint8_t)GATE_POINTS, "+10");
     }
 }
 
@@ -333,23 +365,47 @@ static void clear_pine(app_game_handle_t g, app_game_item_t *tree, float previou
     w->score += PINE_POINTS;
     g->boost_ticks = BOOST_TICKS;
     w->boosting = true;
-    w->popup.x = tree->pos.x;
-    w->popup.y = w->skier.y - 30.0f;
-    w->popup_life = 1.0f;
-    w->popup_points = (uint8_t)PINE_POINTS;
+    show_popup(g, tree->pos.x, w->skier.y - 30.0f, (uint8_t)PINE_POINTS, "+5");
     emit_shower(g, tree->pos.x, tree->pos.y);
 }
 
+static void launch(app_game_handle_t g, uint8_t ticks, float peak)
+{
+    g->jump_ticks = ticks;
+    g->jump_total = ticks;
+    g->jump_peak = peak;
+    g->world.airborne = true;
+}
+
+/* A spin that finishes on the landing tick still counts; one still turning
+ * when the skis touch down is a crash. */
 static void update_jump(app_game_handle_t g)
 {
     app_game_world_t *w = &g->world;
+    if (g->spin_ticks > 0) {
+        --g->spin_ticks;
+        w->spin_angle = 360.0f * (1.0f - (float)g->spin_ticks / (float)SPIN_TICKS);
+        if (g->spin_ticks == 0) {
+            w->spinning = false;
+            w->spin_angle = 0.0f;
+            w->score += SPIN_POINTS;
+            ++w->spins;
+            show_popup(g, w->skier.x, w->skier.y - 70.0f, (uint8_t)SPIN_POINTS, "360!");
+        }
+    }
     if (g->jump_ticks > 0) {
         --g->jump_ticks;
-        const float t = 1.0f - (float)g->jump_ticks / (float)JUMP_TICKS;
-        w->jump_height = JUMP_HEIGHT * sinf(3.14159265f * t);
+        const float t = 1.0f - (float)g->jump_ticks / (float)g->jump_total;
+        w->jump_height = g->jump_peak * sinf(3.14159265f * t);
         w->airborne = g->jump_ticks > 0;
         if (!w->airborne) {
             w->jump_height = 0.0f;
+            w->ramp_air = false;
+            if (w->spinning) {
+                g->spin_ticks = 0;
+                w->spinning = false;
+                crash(g);
+            }
         }
     }
     if (g->boost_ticks > 0 && --g->boost_ticks == 0) {
@@ -383,6 +439,14 @@ static void update_items(app_game_handle_t g, float dy)
         }
         if (item->kind == APP_GAME_ITEM_GATE) {
             check_gate(g, item, previous_y);
+        } else if (item->kind == APP_GAME_ITEM_RAMP) {
+            /* The lip crossing the skier's line on the ground launches once. */
+            if (!w->airborne && !item->passed && previous_y >= w->skier.y && item->pos.y < w->skier.y &&
+                    fabsf(item->pos.x - w->skier.x) < RAMP_HALF_W) {
+                item->passed = true;
+                launch(g, RAMP_JUMP_TICKS, RAMP_JUMP_HEIGHT);
+                w->ramp_air = true;
+            }
         } else if (item->kind == APP_GAME_ITEM_TREE) {
             if (w->airborne) {
                 clear_pine(g, item, previous_y);   /* Sailing over: no collision. */
@@ -572,9 +636,16 @@ void app_game_set_pointer(app_game_handle_t game, int32_t x, int32_t y, bool pre
 
 void app_game_jump(app_game_handle_t game)
 {
-    if (game && !game->world.paused && game->world.phase == APP_GAME_PHASE_PLAY && game->jump_ticks == 0) {
-        game->jump_ticks = JUMP_TICKS;
-        game->world.airborne = true;
+    if (!game || game->world.paused || game->world.phase != APP_GAME_PHASE_PLAY) {
+        return;
+    }
+    app_game_world_t *w = &game->world;
+    if (game->jump_ticks == 0) {
+        launch(game, JUMP_TICKS, JUMP_HEIGHT);
+    } else if (w->ramp_air && game->spin_ticks == 0) {
+        game->spin_ticks = SPIN_TICKS;
+        w->spinning = true;
+        w->spin_angle = 0.0f;
     }
 }
 

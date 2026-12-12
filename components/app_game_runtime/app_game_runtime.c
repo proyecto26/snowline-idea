@@ -142,6 +142,7 @@ static uint32_t state_hash(const void *value)
     for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
         hash = hash * 31U + (w->items[i].alive ? (uint32_t)(int32_t)w->items[i].pos.y : 0U);
     }
+    hash = hash * 31U + w->spins;
     hash = hash * 31U + w->tilt_enabled;
     hash = hash * 31U + w->pad_enabled;
     return hash * 31U + w->paused;
@@ -162,12 +163,14 @@ static int state_json(const void *value, char *output, size_t capacity)
     }
     int size = snprintf(output, capacity,
                         "{\"phase\":\"%s\",\"paused\":%s,\"tick\":%lu,\"score\":%lu,"
-                        "\"best\":%lu,\"gates\":%lu,\"airborne\":%s,\"boosting\":%s,\"tilt\":%s,\"pad\":%s,\"pad_status\":%d,\"items\":%d,\"speed\":%d,"
+                        "\"best\":%lu,\"gates\":%lu,\"airborne\":%s,\"boosting\":%s,\"ramp_air\":%s,\"spinning\":%s,\"spins\":%lu,"
+                        "\"tilt\":%s,\"pad\":%s,\"pad_status\":%d,\"items\":%d,\"speed\":%d,"
                         "\"skier_x\":%d,\"skier_y\":%d,\"state_hash\":\"%08lx\"}",
                         phase_name(w->phase), w->paused ? "true" : "false",
                         (unsigned long)w->tick, (unsigned long)w->score, (unsigned long)w->best,
                         (unsigned long)w->gates, w->airborne ? "true" : "false",
-                        w->boosting ? "true" : "false", w->tilt_enabled ? "true" : "false",
+                        w->boosting ? "true" : "false", w->ramp_air ? "true" : "false",
+                        w->spinning ? "true" : "false", (unsigned long)w->spins, w->tilt_enabled ? "true" : "false",
                         w->pad_enabled ? "true" : "false", (int)w->pad_status, items, (int)w->scroll_speed,
                         (int)w->skier.x, (int)w->skier.y, (unsigned long)state_hash(value));
     return size < 0 || (size_t)size >= capacity ? -1 : size;
