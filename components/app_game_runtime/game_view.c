@@ -8,6 +8,11 @@
 #define HUD_HEIGHT       56
 #define HUD_INSET_X      56    /* Clear of the panel's rounded corners. */
 #define MAX_DRAWABLES    (APP_GAME_MAX_ITEMS + 1)
+/* Title card and pause panel, centered on the 480 x 480 screen. */
+#define CARD_Y           90
+#define CARD_H           300
+#define PANEL_Y          120
+#define PANEL_H          240
 
 static const Color SNOW_TOP    = {238, 245, 252, 255};
 static const Color SNOW_LOW    = {212, 227, 244, 255};
@@ -194,8 +199,8 @@ static void draw_menu_button(int y, const char *label, Color fill, Color ink)
 static void draw_pause_menu(const app_game_world_t *w, int width, int height)
 {
     DrawRectangle(0, HUD_HEIGHT, width, height - HUD_HEIGHT, SHADE);
-    DrawRectangleRounded((Rectangle){100.0f, 112.0f, 280.0f, 252.0f}, 0.15f, 8, Fade(NAVY, 0.92f));
-    text_centered("PAUSED", 128, 32, TEXT_MAIN, width);
+    DrawRectangleRounded((Rectangle){100.0f, (float)PANEL_Y, 280.0f, (float)PANEL_H}, 0.15f, 8, Fade(NAVY, 0.92f));
+    text_centered("PAUSED", PANEL_Y + 14, 32, TEXT_MAIN, width);
     draw_menu_button(APP_GAME_MENU_RESUME_Y, "RESUME", TEXT_ACCENT, NAVY);
     draw_menu_button(APP_GAME_MENU_TILT_Y, w->tilt_enabled ? "TILT: ON" : "TILT: OFF",
                      Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
@@ -205,28 +210,28 @@ static void draw_pause_menu(const app_game_world_t *w, int width, int height)
 static void draw_title_card(const app_game_world_t *w, int width, int height)
 {
     DrawRectangle(0, 0, width, height, Fade(NAVY, 0.15f));
-    DrawRectangleRounded((Rectangle){40.0f, 124.0f, (float)width - 80.0f, 284.0f}, 0.2f, 8, Fade(NAVY, 0.88f));
+    DrawRectangleRounded((Rectangle){40.0f, (float)CARD_Y, (float)width - 80.0f, (float)CARD_H}, 0.2f, 8, Fade(NAVY, 0.88f));
     const Rectangle toggle = {(float)APP_GAME_TILT_BUTTON_X, (float)APP_GAME_TILT_BUTTON_Y,
                               (float)APP_GAME_TILT_BUTTON_W, (float)APP_GAME_TILT_BUTTON_H};
     const bool over = w->phase == APP_GAME_PHASE_OVER;
-    text_centered(over ? "CRASHED!" : "SNOWLINE", 150, 48, over ? FLAG_RED : TEXT_MAIN, width);
+    text_centered(over ? "CRASHED!" : "SNOWLINE", CARD_Y + 18, 48, over ? FLAG_RED : TEXT_MAIN, width);
     if (over) {
         text_centered(TextFormat("SCORE %lu  GATES %lu", (unsigned long)w->score, (unsigned long)w->gates),
-                      216, 24, TEXT_MAIN, width);
+                      CARD_Y + 82, 24, TEXT_MAIN, width);
     } else {
-        text_centered(w->tilt_enabled ? "Tilt or drag to steer." : "Drag to steer the skier.", 214, 20,
+        text_centered(w->tilt_enabled ? "Tilt or drag to steer." : "Drag to steer the skier.", CARD_Y + 80, 20,
                       TEXT_MAIN, width);
-        text_centered("Ski between the flags!", 240, 20, TEXT_MAIN, width);
+        text_centered("Ski between the flags!", CARD_Y + 106, 20, TEXT_MAIN, width);
     }
     if (w->best > 0) {
-        text_centered(TextFormat("BEST %lu", (unsigned long)w->best), 266, 20, TEXT_ACCENT, width);
+        text_centered(TextFormat("BEST %lu", (unsigned long)w->best), CARD_Y + 136, 20, TEXT_ACCENT, width);
     }
     DrawRectangleRounded(toggle, 0.5f, 8, w->tilt_enabled ? TEXT_ACCENT : Fade(TEXT_MAIN, 0.25f));
     const char *label = w->tilt_enabled ? "TILT: ON" : "TILT: OFF";
     DrawText(label, APP_GAME_TILT_BUTTON_X + (APP_GAME_TILT_BUTTON_W - MeasureText(label, 20)) / 2,
              APP_GAME_TILT_BUTTON_Y + 8, 20, w->tilt_enabled ? NAVY : TEXT_MAIN);
     if ((w->tick / 15U) % 2U == 0U) {
-        text_centered(over ? "TAP TO SKI AGAIN" : "TAP TO SKI", 358, 24, TEXT_MAIN, width);
+        text_centered(over ? "TAP TO SKI AGAIN" : "TAP TO SKI", CARD_Y + 244, 24, TEXT_MAIN, width);
     }
 }
 
@@ -240,11 +245,11 @@ void game_view_draw(const app_game_world_t *w, int width, int height)
         draw_actors(w);
     } else {
         /* Title scenery above and below the card. */
-        draw_tree(70.0f, 96.0f);
-        draw_tree(110.0f, 112.0f);
-        draw_tree(404.0f, 100.0f);
-        draw_flag(196.0f, 100.0f, FLAG_RED, true);
-        draw_flag(196.0f + (float)APP_GAME_GATE_WIDTH, 100.0f, FLAG_BLUE, false);
+        draw_tree(70.0f, 70.0f);
+        draw_tree(110.0f, 82.0f);
+        draw_tree(404.0f, 74.0f);
+        draw_flag(196.0f, 76.0f, FLAG_RED, true);
+        draw_flag(196.0f + (float)APP_GAME_GATE_WIDTH, 76.0f, FLAG_BLUE, false);
         draw_tree(96.0f, 468.0f);
         draw_tree(380.0f, 470.0f);
     }
