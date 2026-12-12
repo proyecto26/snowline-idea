@@ -480,7 +480,10 @@ void app_game_set_pad(app_game_handle_t game, const app_game_pad_t *pad)
     const bool connected = pad->status == APP_GAME_PAD_CONNECTED;
     const bool a = connected && pad->a, start = connected && pad->start;
     game->pad_x = connected ? pad->x : 0.0f;
-    pad_buttons(game, a && !game->pad_a, start && !game->pad_start);
+    /* A press that came and went between two samples still counts once. */
+    const bool a_edge = connected && (pad->a_pressed || (a && !game->pad_a));
+    const bool start_edge = connected && (pad->start_pressed || (start && !game->pad_start));
+    pad_buttons(game, a_edge, start_edge);
     game->pad_a = a;
     game->pad_start = start;
 }

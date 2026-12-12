@@ -134,7 +134,7 @@ static int test_tilt_and_pause(void)
 
 static app_game_pad_t pad(app_game_pad_status_t status, float x, bool a, bool start)
 {
-    return (app_game_pad_t) {status, x, a, start};
+    return (app_game_pad_t) {status, x, a, start, false, false};
 }
 
 static int test_joystick(void)
@@ -182,6 +182,18 @@ static int test_joystick(void)
     p.start = false;
     app_game_set_pad(g, &p);
     p.start = true;
+    app_game_set_pad(g, &p);
+    CHECK(!w->paused);
+
+    /* START pressed and released between two samples still pauses, once. */
+    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, false, false);
+    p.start_pressed = true;
+    app_game_set_pad(g, &p);
+    CHECK(w->paused);
+    p.start_pressed = false;
+    app_game_set_pad(g, &p);
+    CHECK(w->paused);
+    p.a_pressed = true;                                /* A resumes. */
     app_game_set_pad(g, &p);
     CHECK(!w->paused);
 

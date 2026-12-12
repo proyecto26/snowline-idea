@@ -88,6 +88,8 @@ static void sync_pad(app_game_handle_t game)
         .x = (float)rx.x / 32767.0f,
         .a = (rx.buttons & PAD_RX_BUTTON_A) != 0U,
         .start = (rx.buttons & PAD_RX_BUTTON_START) != 0U,
+        .a_pressed = (rx.pressed & PAD_RX_BUTTON_A) != 0U,
+        .start_pressed = (rx.pressed & PAD_RX_BUTTON_START) != 0U,
     };
     app_game_set_pad(game, &pad);
 }
