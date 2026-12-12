@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: MIT
+/* Snowline drawing: vector primitives only, no texture assets. Everything is
+ * read from the model's world view; nothing here changes game state. */
+#include <stdbool.h>
+#include "private/game_view.h"
+#include "raylib_lite_raylib.h"
+
+#define HUD_HEIGHT       56
+#define HUD_INSET_X      56    /* Clear of the panel's rounded corners. */
+#define MAX_DRAWABLES    (APP_GAME_MAX_ITEMS + 1)
+
+static const Color SNOW_TOP    = {238, 245, 252, 255};
+static const Color SNOW_LOW    = {212, 227, 244, 255};
+static const Color SHADOW      = {150, 175, 205, 110};
+static const Color TRACK       = {176, 196, 222, 255};
+static const Color PINE        = {34, 110, 74, 255};
+static const Color PINE_DARK   = {22, 82, 56, 255};
+static const Color TRUNK       = {110, 74, 46, 255};
+static const Color FROST       = {250, 252, 255, 255};
+static const Color BUMP        = {196, 214, 236, 255};
+static const Color FLAG_RED    = {226, 58, 64, 255};
+static const Color FLAG_BLUE   = {40, 96, 214, 255};
+static const Color POLE        = {60, 60, 72, 255};
+static const Color JACKET      = {236, 70, 58, 255};
+static const Color PANTS       = {38, 52, 92, 255};
+static const Color SKIN        = {246, 196, 150, 255};
+static const Color HAT         = {255, 196, 32, 255};
+static const Color SKI         = {30, 30, 40, 255};
+static const Color NAVY        = {18, 34, 64, 255};
+static const Color TEXT_MAIN   = {255, 255, 255, 255};
+static const Color TEXT_ACCENT = {255, 208, 64, 255};
+static const Color SHADE       = {0, 0, 0, 120};
+
+typedef struct {
+    float y;
+    const app_game_item_t *item;   /* NULL marks the skier. */
+} drawable_t;
+
+/* Draw a filled triangle regardless of vertex order. */
+static void tri(Vector2 a, Vector2 b, Vector2 c, Color color)
+{
+    const float cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    if (cross > 0.0f) {
+        DrawTriangle(a, c, b, color);
+    } else {
+        DrawTriangle(a, b, c, color);
+    }
+}
+
+static void text_centered(const char *text, int y, int size, Color color, int width)
+{
+    DrawText(text, (width - MeasureText(text, size)) / 2, y, size, color);
+}
+
+static void draw_slope(const app_game_world_t *w, int width, int height)
+{
+    DrawRectangleGradientV(0, 0, width, height, SNOW_TOP, SNOW_LOW);
+    /* Ski tracks: two thin lines behind the skier. */
+    for (int i = 1; i < w->trail_count; ++i) {
+        const app_game_point_t a = w->trail[i - 1], b = w->trail[i];
+        DrawLine((int)a.x - 3, (int)a.y, (int)b.x - 3, (int)b.y, TRACK);
+        DrawLine((int)a.x + 3, (int)a.y, (int)b.x + 3, (int)b.y, TRACK);
+    }
+}
+
+static void draw_tree(float x, float y)
+{
+    DrawEllipse((int)x + 4, (int)y + 1, 12.0f, 4.0f, SHADOW);
+    DrawRectangle((int)x - 2, (int)y - 6, 5, 7, TRUNK);
+    tri((Vector2){x - 14, y - 6}, (Vector2){x + 14, y - 6}, (Vector2){x, y - 22}, PINE_DARK);
+    tri((Vector2){x - 11, y - 15}, (Vector2){x + 11, y - 15}, (Vector2){x, y - 30}, PINE);
+    tri((Vector2){x - 8, y - 23}, (Vector2){x + 8, y - 23}, (Vector2){x, y - 37}, PINE);
+    tri((Vector2){x - 3, y - 33}, (Vector2){x + 3, y - 33}, (Vector2){x, y - 37}, FROST);
+    DrawLine((int)x - 9, (int)y - 16, (int)x - 3, (int)y - 18, FROST);
+}
+
+static void draw_flag(float x, float y, Color color, bool facing_right)
+{
+    DrawEllipse((int)x + 2, (int)y + 1, 5.0f, 2.0f, SHADOW);
+    DrawLineEx((Vector2){x, y}, (Vector2){x, y - 26}, 2.0f, POLE);
+    const float dir = facing_right ? 1.0f : -1.0f;
+    tri((Vector2){x, y - 26}, (Vector2){x, y - 15}, (Vector2){x + 13.0f * dir, y - 22}, color);
+}
+
+static void draw_item(const app_game_item_t *item)
+{
+    const float x = item->pos.x, y = item->pos.y;
+    switch (item->kind) {
+    case APP_GAME_ITEM_TREE:
+        draw_tree(x, y);
+        break;
+    case APP_GAME_ITEM_BUMP:
+        DrawEllipse((int)x, (int)y, 13.0f, 5.0f, BUMP);
+        DrawEllipse((int)x - 3, (int)y - 2, 7.0f, 2.0f, FROST);
+        break;
+    case APP_GAME_ITEM_GATE:
+    default:
+        draw_flag(x, y, FLAG_RED, true);
+        draw_flag(x + (float)APP_GAME_GATE_WIDTH, y, FLAG_BLUE, false);
+        break;
+    }
+}
+
+/* Skier seen from behind, heading down the slope; lean angles the skis. */
+static void draw_skier(const app_game_world_t *w)
+{
+    const float x = w->skier.x, y = w->skier.y;
+    const float slant = 7.0f * (float)w->lean;
+    DrawEllipse((int)x + 3, (int)y + 2, 10.0f, 3.0f, SHADOW);
+    DrawLineEx((Vector2){x - 4 - slant * 0.5f, y - 7}, (Vector2){x - 4 + slant, y + 8}, 3.0f, SKI);
+    DrawLineEx((Vector2){x + 4 - slant * 0.5f, y - 7}, (Vector2){x + 4 + slant, y + 8}, 3.0f, SKI);
+    DrawLine((int)x - 9, (int)y - 16, (int)(x - 12 + slant), (int)y + 2, POLE);
+    DrawLine((int)x + 9, (int)y - 16, (int)(x + 12 + slant), (int)y + 2, POLE);
+    DrawRectangle((int)x - 5, (int)y - 9, 10, 7, PANTS);
+    DrawRectangleRounded((Rectangle){x - 7, y - 21, 14, 13}, 0.4f, 4, JACKET);
+    DrawCircle((int)x, (int)y - 25, 5.0f, SKIN);
+    DrawCircle((int)x, (int)y - 28, 4.0f, HAT);
+}
+
+static void draw_crash(const app_game_world_t *w)
+{
+    const float x = w->skier.x, y = w->skier.y;
+    DrawEllipse((int)x, (int)y - 4, 14.0f, 6.0f, FROST);
+    DrawRectangleRounded((Rectangle){x - 10, y - 9, 16, 10}, 0.4f, 4, JACKET);
+    DrawCircle((int)x + 9, (int)y - 5, 5.0f, SKIN);
+    DrawCircle((int)x + 11, (int)y - 8, 3.5f, HAT);
+    const Rectangle ski = {w->skis.x, w->skis.y, 22.0f, 3.0f};
+    DrawRectanglePro(ski, (Vector2){11.0f, 1.5f}, w->skis_angle, SKI);
+    DrawRectanglePro(ski, (Vector2){11.0f, 1.5f}, w->skis_angle + 35.0f, SKI);
+}
+
+/* Painter's order: anything lower on screen is closer and drawn later. */
+static void draw_actors(const app_game_world_t *w)
+{
+    drawable_t list[MAX_DRAWABLES];
+    int count = 0;
+    for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
+        if (w->items[i].alive) {
+            list[count++] = (drawable_t){w->items[i].pos.y, &w->items[i]};
+        }
+    }
+    const bool skiing = w->phase == APP_GAME_PHASE_PLAY;
+    if (skiing) {
+        list[count++] = (drawable_t){w->skier.y, NULL};
+    }
+    for (int i = 1; i < count; ++i) {
+        const drawable_t key = list[i];
+        int j = i - 1;
+        while (j >= 0 && list[j].y > key.y) {
+            list[j + 1] = list[j];
+            --j;
+        }
+        list[j + 1] = key;
+    }
+    for (int i = 0; i < count; ++i) {
+        if (list[i].item) {
+            draw_item(list[i].item);
+        } else {
+            draw_skier(w);
+        }
+    }
+    if (w->phase == APP_GAME_PHASE_CRASH || w->phase == APP_GAME_PHASE_OVER) {
+        draw_crash(w);
+    }
+    if (w->popup_life > 0.0f) {
+        DrawText("+10", (int)w->popup.x - 14, (int)w->popup.y, 20, Fade(FLAG_RED, w->popup_life));
+    }
+}
+
+static void draw_hud(const app_game_world_t *w, int width)
+{
+    DrawRectangle(0, 0, width, HUD_HEIGHT, Fade(NAVY, 0.9f));
+    DrawText(TextFormat("SCORE %lu", (unsigned long)w->score), HUD_INSET_X, 20, 20, TEXT_MAIN);
+    DrawText(TextFormat("GATES %lu", (unsigned long)w->gates), 210, 20, 20, TEXT_ACCENT);
+}
+
+static void draw_title_card(const app_game_world_t *w, int width, int height)
+{
+    DrawRectangle(0, 0, width, height, Fade(NAVY, 0.15f));
+    DrawRectangleRounded((Rectangle){40.0f, 124.0f, (float)width - 80.0f, 260.0f}, 0.2f, 8, Fade(NAVY, 0.88f));
+    const bool over = w->phase == APP_GAME_PHASE_OVER;
+    text_centered(over ? "CRASHED!" : "SNOWLINE", 150, 48, over ? FLAG_RED : TEXT_MAIN, width);
+    if (over) {
+        text_centered(TextFormat("SCORE %lu  GATES %lu", (unsigned long)w->score, (unsigned long)w->gates),
+                      216, 24, TEXT_MAIN, width);
+    } else {
+        text_centered("Drag to steer the skier.", 214, 20, TEXT_MAIN, width);
+        text_centered("Ski between the flags!", 240, 20, TEXT_MAIN, width);
+    }
+    if (w->best > 0) {
+        text_centered(TextFormat("BEST %lu", (unsigned long)w->best), 276, 20, TEXT_ACCENT, width);
+    }
+    if ((w->tick / 15U) % 2U == 0U) {
+        text_centered(over ? "TAP TO SKI AGAIN" : "TAP TO SKI", 340, 24, TEXT_MAIN, width);
+    }
+}
+
+void game_view_draw(const app_game_world_t *w, int width, int height)
+{
+    if (!w) {
+        return;
+    }
+    draw_slope(w, width, height);
+    if (w->phase != APP_GAME_PHASE_MENU) {
+        draw_actors(w);
+    } else {
+        draw_tree(80.0f, 420.0f);
+        draw_tree(410.0f, 440.0f);
+        draw_flag(190.0f, 450.0f, FLAG_RED, true);
+        draw_flag(190.0f + (float)APP_GAME_GATE_WIDTH, 450.0f, FLAG_BLUE, false);
+    }
+    if (w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER) {
+        draw_title_card(w, width, height);
+        return;
+    }
+    draw_hud(w, width);
+    if (w->paused) {
+        DrawRectangle(0, 0, width, height, SHADE);
+        text_centered("PAUSED", height / 2 - 20, 40, TEXT_MAIN, width);
+    }
+}
