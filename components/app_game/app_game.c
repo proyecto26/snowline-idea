@@ -23,6 +23,13 @@
 #define SKIER_MAX_SPEED      360.0f
 #define LEAN_SPEED           20.0f   /* Slower than this skis straight. */
 
+/* Tilt steering: accelerometer offset from the neutral grip, in g. Sensor X is
+ * mirrored relative to the screen on the ESP-Mosaico. */
+#define TILT_SIGN_X          (-1.0f)
+#define TILT_DEADZONE_G      0.05f
+#define TILT_FULL_G          0.35f   /* About 20 degrees reaches full speed. */
+#define TILT_RESPONSE        8.0f    /* Velocity tracking rate, 1/s. */
+
 /* Spawning, in milliseconds. */
 #define SPAWN_MIN_MS         250
 #define SPAWN_MAX_MS         330
@@ -59,6 +66,8 @@ struct app_game {
     int32_t spawn_min_ms, spawn_max_ms;
     uint32_t spawn_count;
     int32_t crash_ms;
+    float tilt_x, tilt_y;        /* Latest sample, g. */
+    float tilt_zero_x;
 };
 
 static uint32_t rng_next(app_game_handle_t g)
@@ -163,15 +172,34 @@ static void start_run(app_game_handle_t g)
     g->spawn_max_ms = SPAWN_MAX_MS;
     g->spawn_count = 0;
     g->spawn_timer_ms = SPAWN_MAX_MS;
+    g->tilt_zero_x = g->tilt_x;   /* Calibrate: however it is held now is level. */
+}
+
+static float tilt_axis(float offset_g)
+{
+    const float magnitude = fabsf(offset_g);
+    if (magnitude < TILT_DEADZONE_G) {
+        return 0.0f;
+    }
+    const float scaled = clampf((magnitude - TILT_DEADZONE_G) / (TILT_FULL_G - TILT_DEADZONE_G), 0.0f, 1.0f);
+    return offset_g < 0.0f ? -scaled : scaled;
 }
 
 static void steer_skier(app_game_handle_t g)
 {
     app_game_world_t *w = &g->world;
-    if (g->pointer_down) {
+    const bool touching = g->pointer_down && !g->press_latched;
+    if (touching) {
         g->target_x = (float)g->pointer_x;
     }
-    g->skier_vx = clampf(STEER_GAIN * (g->target_x - w->skier.x), -SKIER_MAX_SPEED, SKIER_MAX_SPEED);
+    if (!touching && w->tilt_enabled) {
+        /* Tilt sets a target speed; the skier eases toward it. */
+        const float wanted = SKIER_MAX_SPEED * tilt_axis(TILT_SIGN_X * (g->tilt_x - g->tilt_zero_x));
+        g->skier_vx += (wanted - g->skier_vx) * TILT_RESPONSE * g->dt;
+        g->target_x = w->skier.x;
+    } else {
+        g->skier_vx = clampf(STEER_GAIN * (g->target_x - w->skier.x), -SKIER_MAX_SPEED, SKIER_MAX_SPEED);
+    }
     w->skier.x = clampf(w->skier.x + g->skier_vx * g->dt, SKIER_MIN_X, (float)g->config.width - SKIER_MIN_X);
     w->lean = g->skier_vx < -LEAN_SPEED ? -1 : (g->skier_vx > LEAN_SPEED ? 1 : 0);
 }
@@ -285,6 +313,7 @@ app_game_err_t app_game_create(const app_game_config_t *config, app_game_handle_
     }
     game->config = *config;
     game->dt = 1.0f / (float)config->tick_hz;
+    game->world.tilt_enabled = true;
     app_game_reset(game);
     *ret_handle = game;
     return APP_GAME_OK;
@@ -305,7 +334,9 @@ void app_game_reset(app_game_handle_t game)
     }
     app_game_world_t *w = &game->world;
     const uint32_t best = w->best;
+    const bool tilt = w->tilt_enabled;
     memset(w, 0, sizeof(*w));
+    w->tilt_enabled = tilt;
     w->phase = APP_GAME_PHASE_MENU;
     w->best = best;
     w->scroll_speed = START_SCROLL;
@@ -322,6 +353,30 @@ void app_game_set_paused(app_game_handle_t game, bool paused)
     }
 }
 
+static bool inside(int32_t x, int32_t y, int32_t bx, int32_t by, int32_t bw, int32_t bh)
+{
+    return x >= bx && x < bx + bw && y >= by && y < by + bh;
+}
+
+/* Pause menu: Resume re-levels tilt to the current grip, Tilt toggles steering,
+ * Quit returns to the title. Every press here is latched so it never steers. */
+static void handle_pause_menu(app_game_handle_t game, int32_t x, int32_t y)
+{
+    const int32_t bx = APP_GAME_MENU_BUTTON_X, bw = APP_GAME_MENU_BUTTON_W, bh = APP_GAME_MENU_BUTTON_H;
+    game->press_latched = true;
+    if (inside(x, y, bx, APP_GAME_MENU_RESUME_Y, bw, bh)) {
+        game->tilt_zero_x = game->tilt_x;
+        game->world.paused = false;
+    } else if (inside(x, y, bx, APP_GAME_MENU_TILT_Y, bw, bh)) {
+        game->world.tilt_enabled = !game->world.tilt_enabled;
+    } else if (inside(x, y, bx, APP_GAME_MENU_QUIT_Y, bw, bh)) {
+        if (game->world.score > game->world.best) {
+            game->world.best = game->world.score;
+        }
+        app_game_reset(game);
+    }
+}
+
 void app_game_set_pointer(app_game_handle_t game, int32_t x, int32_t y, bool pressed)
 {
     if (!game) {
@@ -335,10 +390,38 @@ void app_game_set_pointer(app_game_handle_t game, int32_t x, int32_t y, bool pre
     if (!pressed) {
         game->press_latched = false;
     }
-    const app_game_phase_t phase = game->world.phase;
-    if (new_press && !game->world.paused &&
-            (phase == APP_GAME_PHASE_MENU || phase == APP_GAME_PHASE_OVER)) {
-        start_run(game);
+    if (!new_press) {
+        return;
+    }
+    app_game_world_t *w = &game->world;
+    if (w->paused) {
+        handle_pause_menu(game, x, y);
+    } else if (w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER) {
+        if (inside(x, y, APP_GAME_TILT_BUTTON_X, APP_GAME_TILT_BUTTON_Y,
+                   APP_GAME_TILT_BUTTON_W, APP_GAME_TILT_BUTTON_H)) {
+            w->tilt_enabled = !w->tilt_enabled;
+        } else {
+            start_run(game);
+        }
+    } else if (inside(x, y, APP_GAME_PAUSE_BUTTON_X, APP_GAME_PAUSE_BUTTON_Y,
+                      APP_GAME_PAUSE_BUTTON_W, APP_GAME_PAUSE_BUTTON_H)) {
+        w->paused = true;
+        game->press_latched = true;   /* This touch must not steer. */
+    }
+}
+
+void app_game_set_tilt(app_game_handle_t game, float x_g, float y_g)
+{
+    if (game) {
+        game->tilt_x = x_g;
+        game->tilt_y = y_g;
+    }
+}
+
+void app_game_set_tilt_enabled(app_game_handle_t game, bool enabled)
+{
+    if (game) {
+        game->world.tilt_enabled = enabled;
     }
 }
 

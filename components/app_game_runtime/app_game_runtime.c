@@ -40,6 +40,8 @@ static void input(void *value, const raylib_lite_game_input_v1_t *event)
     /* Single-touch game: any track steers; the latest event wins. */
     if (event->type == RAYLIB_LITE_GAME_INPUT_POINTER) {
         app_game_set_pointer(state->game, event->x, event->y, event->pressed);
+    } else if (event->type == RAYLIB_LITE_GAME_INPUT_IMU) {
+        app_game_set_tilt(state->game, event->value_x, event->value_y);
     } else if (event->type == RAYLIB_LITE_GAME_INPUT_CONTROL) {
         switch (event->code) {
         case RAYLIB_LITE_GAME_CONTROL_PAUSE: app_game_set_paused(state->game, true); break;
@@ -101,6 +103,7 @@ static uint32_t state_hash(const void *value)
     for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
         hash = hash * 31U + (w->items[i].alive ? (uint32_t)(int32_t)w->items[i].pos.y : 0U);
     }
+    hash = hash * 31U + w->tilt_enabled;
     return hash * 31U + w->paused;
 }
 
@@ -119,11 +122,11 @@ static int state_json(const void *value, char *output, size_t capacity)
     }
     int size = snprintf(output, capacity,
                         "{\"phase\":\"%s\",\"paused\":%s,\"tick\":%lu,\"score\":%lu,"
-                        "\"best\":%lu,\"gates\":%lu,\"items\":%d,\"speed\":%d,"
+                        "\"best\":%lu,\"gates\":%lu,\"tilt\":%s,\"items\":%d,\"speed\":%d,"
                         "\"skier_x\":%d,\"skier_y\":%d,\"state_hash\":\"%08lx\"}",
                         phase_name(w->phase), w->paused ? "true" : "false",
                         (unsigned long)w->tick, (unsigned long)w->score, (unsigned long)w->best,
-                        (unsigned long)w->gates, items, (int)w->scroll_speed,
+                        (unsigned long)w->gates, w->tilt_enabled ? "true" : "false", items, (int)w->scroll_speed,
                         (int)w->skier.x, (int)w->skier.y, (unsigned long)state_hash(value));
     return size < 0 || (size_t)size >= capacity ? -1 : size;
 }
