@@ -81,6 +81,8 @@ typedef struct {
     float x;                  /**< Stick X, -1..1, right positive. */
     bool a;                   /**< A button held. */
     bool start;               /**< START button held. */
+    bool a_pressed;           /**< A went down since the last sample, even if already released. */
+    bool start_pressed;       /**< Same for START. */
 } app_game_pad_t;
 
 typedef struct {

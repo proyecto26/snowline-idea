@@ -51,10 +51,15 @@ On a blank or unverified board run `python mosaico.py recover` first.
 | Start a run | Tap **TAP TO SKI** |
 | Steer | Drag a finger left or right, or tilt the board |
 | Turn tilt on or off | **TILT** button on the title screen or in the pause menu |
+| Use a joystick | **PAD** button on the title screen or in the pause menu |
 | Pause | Pause button at the top right |
 | Resume | **RESUME**, which also re-levels tilt to how you hold the board |
 
 The angle you hold the board at when a run starts counts as level, and about 20° of tilt reaches full speed. A finger on the screen always overrides tilt.
+
+### Virtual Joystick
+
+Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) Idea on a second ESP-Mosaico and turn **PAD** on. The title screen shows the link status and a dot next to the pause button turns green while a joystick is connected. The stick steers, **A** starts a run or resumes, and **START** pauses or resumes. A finger wins over the joystick, and the joystick wins over tilt. The radio only starts when PAD is first turned on.
 
 ### Rules
 
@@ -68,10 +73,13 @@ The angle you hold the board at when a run starts counts as level, and about 20�
 ## Tests
 
 ```bash
-# Rules: gate scoring with an autopilot, crash flow, tilt and pause
+# Rules: gate scoring with an autopilot, crash flow, tilt, pause and joystick
 cd projects/snowline
 mkdir -p build-test && cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_game/include \
    tests/model_test.c components/app_game/app_game.c -lm -o build-test/model_test && build-test/model_test
+# Joystick packet decoder
+cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_pad_rx/include \
+   tests/pad_packet_test.c components/app_pad_rx/pad_packet.c -o build-test/pad_packet_test && build-test/pad_packet_test
 
 # Recorded replays in the Host simulator (from the workspace root)
 python mosaico.py game sim --project projects/snowline --headless --frames 2400 \
@@ -92,9 +100,10 @@ snowline/
 │   ├── app_game/                  # Rules: pure C, no Engine or display dependency
 │   │   ├── include/app_game.h     # Public API and read-only world view
 │   │   └── app_game.c
-│   └── app_game_runtime/          # Engine adapter: input, IMU, state JSON
+│   ├── app_game_runtime/          # Engine adapter: input, IMU, joystick, state JSON
 │       ├── app_game_runtime.c
-│       └── game_view.c            # Vector drawing of the slope, skier and menus
+│   │   └── game_view.c            # Vector drawing of the slope, skier and menus
+│   └── app_pad_rx/                # Virtual Joystick receiver (ESP-NOW) and Host stand-in
 ├── main/game_entry.c              # Selects the game module for the Engine
 ├── tests/
 │   ├── model_test.c               # Host unit tests for the rules
