@@ -49,7 +49,7 @@ enum {
  * tilt toggle, the HUD pause button and the pause-menu buttons. */
 enum {
     APP_GAME_TILT_BUTTON_X = 150,
-    APP_GAME_TILT_BUTTON_Y = 296,
+    APP_GAME_TILT_BUTTON_Y = 254,
     APP_GAME_TILT_BUTTON_W = 180,
     APP_GAME_TILT_BUTTON_H = 36,
     APP_GAME_PAUSE_BUTTON_X = 364,
@@ -59,9 +59,9 @@ enum {
     APP_GAME_MENU_BUTTON_X = 130,
     APP_GAME_MENU_BUTTON_W = 220,
     APP_GAME_MENU_BUTTON_H = 44,
-    APP_GAME_MENU_RESUME_Y = 176,
-    APP_GAME_MENU_TILT_Y = 236,
-    APP_GAME_MENU_QUIT_Y = 296,
+    APP_GAME_MENU_RESUME_Y = 182,
+    APP_GAME_MENU_TILT_Y = 242,
+    APP_GAME_MENU_QUIT_Y = 302,
 };
 
 typedef struct {
