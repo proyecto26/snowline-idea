@@ -243,11 +243,31 @@ static int test_button_only_leaves_steering(void)
     return 0;
 }
 
+/* The cards confirm a join for 2.5 s; a reconnect is not a join. */
+static int test_join_confirmation(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    app_game_set_pad_enabled(g, true);
+    tick(g, IDLE, NOBODY);
+    CHECK(w->joined[0] > 0U && w->joined[1] == 0U);
+    ticks(g, HZ * 5 / 2, IDLE, NOBODY);
+    CHECK(w->joined[0] == 0U);
+    tick(g, IDLE, IDLE);
+    CHECK(w->joined[1] > 0U);
+    ticks(g, HZ * 5 / 2, IDLE, SILENT);
+    tick(g, IDLE, IDLE);                               /* Back from a reboot: no new confirmation. */
+    CHECK(w->joined[1] == 0U);
+    app_game_destroy(&g);
+    return 0;
+}
+
 int main(void)
 {
     if (test_tandem_roles() || test_solo_unchanged() || test_p2_drop_and_return() || test_p1_drop_p2_steers() ||
             test_simultaneous_start() || test_touch_jump_and_pad_a() || test_a_starts_without_jumping() ||
-            test_button_only_leaves_steering()) {
+            test_button_only_leaves_steering() || test_join_confirmation()) {
         return 1;
     }
     printf("ok\n");

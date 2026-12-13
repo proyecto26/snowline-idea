@@ -32,6 +32,7 @@
 #define TILT_FULL_G          0.35f   /* About 20 degrees reaches full speed. */
 #define TILT_RESPONSE        8.0f    /* Velocity tracking rate, 1/s. */
 #define PAD_DEADZONE         0.05f   /* The joystick applies its own; this trims noise. */
+#define JOIN_CONFIRM_MS      2500    /* How long the cards say who just joined. */
 
 /* Spawning, in milliseconds. */
 #define SPAWN_MIN_MS         250
@@ -1097,6 +1098,7 @@ void app_game_set_pad_enabled(app_game_handle_t game, bool enabled)
     if (!enabled) {
         game->world.radio = APP_GAME_RADIO_OFF;
         memset(game->world.slot, 0, sizeof(game->world.slot));
+        memset(game->world.joined, 0, sizeof(game->world.joined));
         memset(game->pad, 0, sizeof(game->pad));
     }
     assign_roles(game);
@@ -1112,6 +1114,13 @@ void app_game_set_inputs(app_game_handle_t game, const app_game_inputs_t *inputs
     for (int i = 0; i < APP_GAME_MAX_PADS; ++i) {
         const app_game_pad_t *in = &inputs->pad[i];
         pad_slot_t *pad = &game->pad[i];
+        if (w->slot[i] == APP_GAME_SLOT_EMPTY && in->status == APP_GAME_SLOT_CONNECTED) {
+            w->joined[i] = (uint16_t)ms_to_ticks(game, JOIN_CONFIRM_MS);
+        } else if (w->joined[i] > 0U && in->status != APP_GAME_SLOT_EMPTY) {
+            --w->joined[i];
+        } else {
+            w->joined[i] = 0;
+        }
         w->slot[i] = in->status;
         if (in->status != APP_GAME_SLOT_CONNECTED) {
             pad->x = 0.0f;

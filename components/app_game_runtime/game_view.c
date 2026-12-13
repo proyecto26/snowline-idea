@@ -14,7 +14,13 @@
 #define CARD_H           300
 #define PANEL_Y          90
 #define PANEL_H          300
-#define PAD_DOT_X        346   /* Joystick indicator, left of the pause button. */
+#define PANEL_PAD_H      372   /* Taller pause panel with the joystick lines under QUIT. */
+#define PAD_CHIP_X       308   /* P1 and P2 chips in the HUD, left of the pause button. */
+#define PAD_CHIP_W       24
+#define PAD_CHIP_GAP     3
+#define GATES_X          210
+#define GATES_PAD_X      188   /* Moved left to make room for the chips. */
+#define PAD_TEXT         16    /* Font size of the joystick lines on the cards. */
 
 static const Color SNOW_TOP    = {238, 245, 252, 255};
 static const Color SNOW_LOW    = {212, 227, 244, 255};
@@ -405,6 +411,41 @@ static void draw_jump_button(const app_game_world_t *w)
     DrawLineEx((Vector2){(float)cx - 14, (float)cy + 4}, (Vector2){(float)cx + 14, (float)cy + 4}, 3.0f, TEXT_ACCENT);
     const char *label = surf ? "JUMP!" : (spin ? "SPIN" : "JUMP");
     DrawText(label, cx - MeasureText(label, 12) / 2, cy + 13, 12, ink);
+    if (w->pad_enabled && (w->role[1] & APP_GAME_ROLE_JUMP) && w->slot[1] == APP_GAME_SLOT_CONNECTED) {
+        /* Tandem: tell the players whose A this button belongs to. */
+        DrawRectangleRounded((Rectangle){(float)cx - 52, (float)cy - 46, 28.0f, 18.0f}, 0.4f, 6, PAD_ON);
+        DrawText("P2", cx - 46, cy - 43, 12, NAVY);
+    }
+}
+
+/* Reconnecting slots blink, about twice a second. */
+static bool blink_on(const app_game_world_t *w)
+{
+    return (w->tick / 8U) % 2U == 0U;
+}
+
+/* HUD marker for one slot: filled while connected, a blinking outline while
+ * its joystick reconnects, a faint outline when nobody holds it. */
+static void draw_pad_chip(const app_game_world_t *w, int slot, int x, int y)
+{
+    const Rectangle r = {(float)x, (float)y, (float)PAD_CHIP_W, 20.0f};
+    const char *label = slot == 0 ? "P1" : "P2";
+    const int tx = x + (PAD_CHIP_W - MeasureText(label, 12)) / 2;
+    switch (w->slot[slot]) {
+    case APP_GAME_SLOT_CONNECTED:
+        DrawRectangleRounded(r, 0.4f, 6, PAD_ON);
+        DrawText(label, tx, y + 4, 12, NAVY);
+        break;
+    case APP_GAME_SLOT_RESERVED:
+        DrawRectangleRoundedLines(r, 0.4f, 6, blink_on(w) ? TEXT_ACCENT : Fade(TEXT_ACCENT, 0.3f));
+        DrawText(label, tx, y + 4, 12, TEXT_ACCENT);
+        break;
+    case APP_GAME_SLOT_EMPTY:
+    default:
+        DrawRectangleRoundedLines(r, 0.4f, 6, Fade(TEXT_MAIN, 0.25f));
+        DrawText(label, tx, y + 4, 12, Fade(TEXT_MAIN, 0.35f));
+        break;
+    }
 }
 
 static void draw_hud(const app_game_world_t *w, int width)
@@ -417,10 +458,10 @@ static void draw_hud(const app_game_world_t *w, int width)
         DrawRectangle(HUD_INSET_X, HUD_HEIGHT - 8, (int)(span * w->avalanche_left), 4, FLAG_RED);
     }
     DrawText(TextFormat("SCORE %lu", (unsigned long)w->score), HUD_INSET_X, 20, 20, TEXT_MAIN);
-    DrawText(TextFormat("GATES %lu", (unsigned long)w->gates), 210, 20, 20, TEXT_ACCENT);
-    if (w->pad_enabled) {
-        const bool connected = w->slot[0] == APP_GAME_SLOT_CONNECTED;
-        DrawCircle(PAD_DOT_X, 29, 6.0f, connected ? PAD_ON : Fade(TEXT_MAIN, 0.3f));
+    DrawText(TextFormat("GATES %lu", (unsigned long)w->gates), w->pad_enabled ? GATES_PAD_X : GATES_X, 20, 20,
+             TEXT_ACCENT);
+    for (int i = 0; w->pad_enabled && i < APP_GAME_MAX_PADS; ++i) {
+        draw_pad_chip(w, i, PAD_CHIP_X + i * (PAD_CHIP_W + PAD_CHIP_GAP), 18);
     }
     /* Pause button: two bars in a rounded chip. */
     const Rectangle chip = {(float)APP_GAME_PAUSE_BUTTON_X, (float)APP_GAME_PAUSE_BUTTON_Y,
@@ -430,6 +471,95 @@ static void draw_hud(const app_game_world_t *w, int width)
     const int bar_y = APP_GAME_PAUSE_BUTTON_Y + 11;
     DrawRectangle(bar_x - 9, bar_y, 6, 20, TEXT_MAIN);
     DrawRectangle(bar_x + 3, bar_y, 6, 20, TEXT_MAIN);
+}
+
+/* What one slot shows on the cards: who holds it and what they do. */
+static const char *slot_text(const app_game_world_t *w, int slot)
+{
+    const bool p1 = slot == 0;
+    switch (w->slot[slot]) {
+    case APP_GAME_SLOT_CONNECTED:
+        switch (w->role[slot]) {
+        case APP_GAME_ROLE_STEER | APP_GAME_ROLE_JUMP: return p1 ? "P1 steers+jumps" : "P2 steers+jumps";
+        case APP_GAME_ROLE_JUMP: return p1 ? "P1 jumps" : "P2 jumps";
+        case APP_GAME_ROLE_STEER: return p1 ? "P1 steers" : "P2 steers";
+        default: return p1 ? "P1 ready" : "P2 ready";
+        }
+    case APP_GAME_SLOT_RESERVED: return p1 ? "P1 reconnecting..." : "P2 reconnecting...";
+    case APP_GAME_SLOT_EMPTY:
+    default: return p1 ? "P1 open" : "P2 open";
+    }
+}
+
+/* One slot line, a status dot then the text, centered on cx. */
+static void draw_slot_line(const app_game_world_t *w, int slot, int cx, int y)
+{
+    const char *text = slot_text(w, slot);
+    const int text_w = MeasureText(text, PAD_TEXT);
+    const int x = cx - (text_w + 16) / 2;
+    const float dot_x = (float)x + 5.0f, dot_y = (float)y + 8.0f;
+    Color ink = Fade(TEXT_MAIN, 0.55f);
+    if (w->slot[slot] == APP_GAME_SLOT_CONNECTED) {
+        ink = PAD_ON;
+        DrawCircle((int)dot_x, (int)dot_y, 5.0f, PAD_ON);
+    } else if (w->slot[slot] == APP_GAME_SLOT_RESERVED) {
+        ink = TEXT_ACCENT;
+        DrawCircleLines((int)dot_x, (int)dot_y, 5.0f, blink_on(w) ? TEXT_ACCENT : Fade(TEXT_ACCENT, 0.3f));
+    } else {
+        DrawCircleLines((int)dot_x, (int)dot_y, 5.0f, ink);
+    }
+    DrawText(text, x + 16, y, PAD_TEXT, ink);
+}
+
+/* The line under the slots: a confirmation right after a join, else which
+ * role the next A press claims, else what another A does. `next` is what A
+ * does on this card ("ski", "ski again", "resume"). */
+static const char *claim_text(const app_game_world_t *w, const char *next)
+{
+    if (w->radio == APP_GAME_RADIO_STARTING) {
+        return "Starting radio...";
+    }
+    if (w->radio == APP_GAME_RADIO_NO_RADIO) {
+        return "Radio unavailable";
+    }
+    if (w->joined[1] > 0U) {
+        return TextFormat("P2 joined: you jump! A again to %s", next);
+    }
+    if (w->joined[0] > 0U) {
+        return TextFormat("P1 joined: you steer! A again to %s", next);
+    }
+    if (w->slot[0] == APP_GAME_SLOT_EMPTY) {
+        return "P1: press A on a joystick to join";
+    }
+    for (int i = 0; i < APP_GAME_MAX_PADS; ++i) {
+        if (w->slot[i] == APP_GAME_SLOT_RESERVED) {
+            return TextFormat("P%d's place is kept 10 s. A to %s", i + 1, next);
+        }
+    }
+    if (w->slot[1] == APP_GAME_SLOT_EMPTY) {
+        return "P2: press A to jump";
+    }
+    return TextFormat("Both in! A to %s", next);
+}
+
+static bool any_slot_taken(const app_game_world_t *w)
+{
+    for (int i = 0; i < APP_GAME_MAX_PADS; ++i) {
+        if (w->slot[i] != APP_GAME_SLOT_EMPTY) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool any_slot_connected(const app_game_world_t *w)
+{
+    for (int i = 0; i < APP_GAME_MAX_PADS; ++i) {
+        if (w->slot[i] == APP_GAME_SLOT_CONNECTED) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void draw_menu_button(int y, const char *label, Color fill, Color ink)
@@ -444,7 +574,8 @@ static void draw_menu_button(int y, const char *label, Color fill, Color ink)
 static void draw_pause_menu(const app_game_world_t *w, int width, int height)
 {
     DrawRectangle(0, HUD_HEIGHT, width, height - HUD_HEIGHT, SHADE);
-    DrawRectangleRounded((Rectangle){100.0f, (float)PANEL_Y, 280.0f, (float)PANEL_H}, 0.15f, 8, Fade(NAVY, 0.92f));
+    const float panel_h = (float)(w->pad_enabled ? PANEL_PAD_H : PANEL_H);
+    DrawRectangleRounded((Rectangle){100.0f, (float)PANEL_Y, 280.0f, panel_h}, 0.15f, 8, Fade(NAVY, 0.92f));
     text_centered("PAUSED", PANEL_Y + 14, 32, TEXT_MAIN, width);
     draw_menu_button(APP_GAME_MENU_RESUME_Y, "RESUME", TEXT_ACCENT, NAVY);
     draw_menu_button(APP_GAME_MENU_TILT_Y, w->tilt_enabled ? "TILT: ON" : "TILT: OFF",
@@ -452,6 +583,18 @@ static void draw_pause_menu(const app_game_world_t *w, int width, int height)
     draw_menu_button(APP_GAME_MENU_PAD_Y, w->pad_enabled ? "PAD: ON" : "PAD: OFF",
                      Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
     draw_menu_button(APP_GAME_MENU_QUIT_Y, "QUIT TO MENU", Fade(FLAG_RED, 0.9f), TEXT_MAIN);
+    if (w->pad_enabled) {
+        const int y = APP_GAME_MENU_QUIT_Y + APP_GAME_MENU_BUTTON_H + 8;
+        draw_slot_line(w, 0, width / 2, y);
+        draw_slot_line(w, 1, width / 2, y + 20);
+        const char *claim = claim_text(w, "resume");
+        /* The panel is narrow: a long confirmation drops to a smaller font. */
+        const int size = MeasureText(claim, PAD_TEXT) > 264 ? 12 : PAD_TEXT;
+        text_centered(claim, y + 42, size, TEXT_ACCENT, width);
+        if (any_slot_taken(w)) {
+            text_centered("Hold SELECT 1 s to leave", y + 62, 12, Fade(TEXT_MAIN, 0.7f), width);
+        }
+    }
 }
 
 static void draw_toggle(int x, const char *label, bool on)
@@ -461,24 +604,6 @@ static void draw_toggle(int x, const char *label, bool on)
     DrawRectangleRounded(r, 0.5f, 8, on ? TEXT_ACCENT : Fade(TEXT_MAIN, 0.25f));
     DrawText(label, x + (APP_GAME_TILT_BUTTON_W - MeasureText(label, 20)) / 2,
              APP_GAME_TILT_BUTTON_Y + 8, 20, on ? NAVY : TEXT_MAIN);
-}
-
-/* Radio state, then P1's slot: a joystick joins with an A press. */
-static const char *pad_status_text(const app_game_world_t *w)
-{
-    switch (w->radio) {
-    case APP_GAME_RADIO_NO_RADIO: return "Radio unavailable";
-    case APP_GAME_RADIO_STARTING: return "Starting radio...";
-    case APP_GAME_RADIO_OFF: return "";
-    case APP_GAME_RADIO_LISTENING:
-    default: break;
-    }
-    switch (w->slot[0]) {
-    case APP_GAME_SLOT_CONNECTED: return "Joystick connected";
-    case APP_GAME_SLOT_RESERVED: return "Joystick reconnecting...";
-    case APP_GAME_SLOT_EMPTY:
-    default: return "Press A on a joystick to join";
-    }
 }
 
 static void draw_title_card(const app_game_world_t *w, int width, int height)
@@ -496,20 +621,29 @@ static void draw_title_card(const app_game_world_t *w, int width, int height)
         text_centered(w->tilt_enabled ? "Tilt or drag to steer." : "Drag to steer the skier.", CARD_Y + 72, 20,
                       TEXT_MAIN, width);
         text_centered("Ski the gates, JUMP the pines!", CARD_Y + 94, 20, TEXT_MAIN, width);
-        text_centered("Off a ramp, tap JUMP to spin!", CARD_Y + 116, 20, TEXT_MAIN, width);
-        text_centered("Avalanche? Jump pines to flee!", CARD_Y + 138, 20, TEXT_ACCENT, width);
+        if (!w->pad_enabled) {           /* With PAD on, the joystick lines take these two rows. */
+            text_centered("Off a ramp, tap JUMP to spin!", CARD_Y + 116, 20, TEXT_MAIN, width);
+            text_centered("Avalanche? Jump pines to flee!", CARD_Y + 138, 20, TEXT_ACCENT, width);
+        }
     }
     if (w->best > 0) {
         text_centered(TextFormat("BEST %lu", (unsigned long)w->best), CARD_Y + 274, 18, TEXT_ACCENT, width);
     }
     draw_toggle(APP_GAME_TILT_BUTTON_X, w->tilt_enabled ? "TILT: ON" : "TILT: OFF", w->tilt_enabled);
     draw_toggle(APP_GAME_PAD_BUTTON_X, w->pad_enabled ? "PAD: ON" : "PAD: OFF", w->pad_enabled);
+    const bool pads = w->pad_enabled && any_slot_connected(w);
     if (w->pad_enabled) {
-        text_centered(pad_status_text(w), CARD_Y + 208, 16,
-                      w->slot[0] == APP_GAME_SLOT_CONNECTED ? PAD_ON : TEXT_MAIN, width);
+        draw_slot_line(w, 0, width / 2 - 95, CARD_Y + 120);
+        draw_slot_line(w, 1, width / 2 + 95, CARD_Y + 120);
+        text_centered(claim_text(w, over ? "ski again" : "ski"), CARD_Y + 143, PAD_TEXT, TEXT_ACCENT, width);
+        if (any_slot_taken(w)) {
+            text_centered("Hold SELECT 1 s to leave", CARD_Y + 208, PAD_TEXT, Fade(TEXT_MAIN, 0.7f), width);
+        }
     }
     if ((w->tick / 15U) % 2U == 0U) {
-        text_centered(over ? "TAP TO SKI AGAIN" : "TAP TO SKI", CARD_Y + 238, 24, TEXT_MAIN, width);
+        const char *start = pads ? (over ? "TAP OR A TO SKI AGAIN" : "TAP OR A TO SKI") :
+                            (over ? "TAP TO SKI AGAIN" : "TAP TO SKI");
+        text_centered(start, CARD_Y + 238, 24, TEXT_MAIN, width);
     }
 }
 

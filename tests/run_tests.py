@@ -47,6 +47,15 @@ REPLAYS = [
     # One joystick: joins with A, A starts, the stick steers, A jumps, START pauses.
     ("joystick_solo", 95, "solo.txt", {"phase": "play", "paused": True, "p1": "connected", "p2": "empty",
                                        "skier_x": 464, "state_hash": "93469bd4"}),
+    # Two joysticks join on the title (a third is ignored), P1's A starts, P1 steers and P2 jumps,
+    # P1's A doesn't jump, P2 reboots and P1's A jumps after 1 s, P2 rejoins and jumps, a third
+    # joystick can't join during the run, and P2's START pauses.
+    ("two_joysticks", 290, "two_players.txt", {"phase": "play", "paused": True, "jumps": 3, "p1": "connected",
+                                               "p2": "connected", "p1_role": "steer", "p2_role": "jump",
+                                               "state_hash": "9612b1e1"}),
+    # P2's A starts; P1 goes silent and after 1 s P2's stick steers right; P1 comes back and steers left.
+    ("two_joysticks", 165, "p1_drop.txt", {"phase": "play", "skier_x": 272, "p1_role": "steer", "p2_role": "jump",
+                                           "state_hash": "e07088db"}),
 ]
 
 
@@ -75,7 +84,8 @@ def run_unit_tests(build):
 def run_replays(build):
     failures = 0
     for scenario, frames, script, expected in REPLAYS:
-        state_file = build / f"{scenario}.state.json"
+        label = f"{scenario} + {script}" if script else scenario
+        state_file = build / f"{scenario}-{script or 'touch'}.state.json"
         env = dict(os.environ)
         env.pop("PAD_RX_SCRIPT", None)
         if script:
@@ -85,16 +95,16 @@ def run_replays(build):
                "--state-output", str(state_file)]
         result = subprocess.run(cmd, cwd=WORKSPACE, env=env, capture_output=True, text=True)
         if result.returncode != 0:
-            print(f"{scenario}: simulator failed\n{result.stdout[-2000:]}{result.stderr[-2000:]}")
+            print(f"{label}: simulator failed\n{result.stdout[-2000:]}{result.stderr[-2000:]}")
             failures += 1
             continue
         state = json.loads(state_file.read_text())
         wrong = {k: (v, state.get(k)) for k, v in expected.items() if state.get(k) != v}
         if wrong:
-            print(f"{scenario}: unexpected end state (expected, got): {wrong}")
+            print(f"{label}: unexpected end state (expected, got): {wrong}")
             failures += 1
         else:
-            print(f"{scenario}: ok")
+            print(f"{label}: ok")
     if failures:
         sys.exit(f"{failures} replay(s) failed")
 

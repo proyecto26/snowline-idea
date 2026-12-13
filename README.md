@@ -54,7 +54,8 @@ On a blank or unverified board run `python mosaico.py recover` first.
 | Spin a 360 | **JUMP** again while flying off a ramp (the button reads **SPIN**) |
 | Escape an avalanche wave | **JUMP** while the button flashes **JUMP!** |
 | Turn tilt on or off | **TILT** button on the title screen or in the pause menu |
-| Use a joystick | **PAD** button on the title screen or in the pause menu |
+| Use a joystick | **PAD** button on the title screen or in the pause menu, then **A** on the joystick |
+| Play with two joysticks | P1 steers, P2 jumps: see [Playing with two joysticks](#playing-with-two-joysticks) |
 | Pause | Pause button at the top right |
 | Resume | **RESUME**, which also re-levels tilt to how you hold the board |
 
@@ -62,9 +63,25 @@ The angle you hold the board at when a run starts counts as level, and about 20�
 
 ### Virtual Joystick
 
-Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) Idea on a second ESP-Mosaico and turn **PAD** on. Press **A** on the joystick while the title, pause or game over card is up to join; that press only joins. The title screen shows the link status and a dot next to the pause button turns green while the joystick is connected. The stick steers, **A** starts a run, resumes or jumps, and **START** pauses or resumes. A finger wins over the joystick, and the joystick wins over tilt once its stick has moved, so pressing only buttons leaves tilt steering. The radio only starts when PAD is first turned on. A joystick that reboots gets its place back within 10 s, and holding **SELECT** for 1 s on a card leaves.
+Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) Idea on a second ESP-Mosaico and turn **PAD** on. Press **A** on the joystick while the title, pause or game over card is up to join; that press only joins. The cards show each joystick's place and the **P1** chip in the HUD turns green while it is connected. The stick steers, **A** starts a run, resumes or jumps, and **START** pauses or resumes. A finger wins over the joystick, and the joystick wins over tilt once its stick has moved, so pressing only buttons leaves tilt steering. The radio only starts when PAD is first turned on. A joystick that reboots gets its place back within 10 s, and holding **SELECT** for 1 s on a card leaves.
 
-A second joystick that joins becomes P2 and plays in tandem: P1 steers and P2's **A** jumps and spins. Either joystick's **A** starts a run or resumes, and either **START** pauses. If P2 is silent for more than 1 s during a run, P1's **A** jumps until P2 is back; if P1 is, P2's stick steers. All presses of one tick (touch, Space, both joysticks) are handled together: a press that starts, pauses or resumes doesn't also jump, pause toggles once however many START presses arrive, and a touch JUMP plus an **A** in the same tick are one jump.
+A second joystick can join as P2: see [Playing with two joysticks](#playing-with-two-joysticks).
+
+### Playing with two joysticks
+
+Two people with a Virtual Joystick each can ski one run in tandem: P1 steers and P2 jumps.
+
+1. Turn **PAD** on from the title screen. The card shows both places, **P1 open** and **P2 open**, and the next step: "P1: press A on a joystick to join".
+2. Press **A** on the first joystick. It becomes P1 and the card confirms it ("P1 joined: you steer!"). Until P2 joins, P1 also jumps, exactly as with one joystick.
+3. The card now says "P2: press A to jump". Press **A** on the second joystick: it becomes P2 and the card confirms it.
+4. Press **A** on either joystick (or tap the card) to start. A press that joins, starts or resumes is used for that only, so it never also jumps.
+5. During the run P1's stick steers and P2's **A** jumps, spins off a ramp and leaps off the avalanche wave. A **P2** tag sits on the JUMP button. **START** on either joystick, or the pause button, pauses and resumes; **A** on either joystick also resumes. Touch and tilt keep working for whoever holds the board: a finger wins over the stick, and a joystick that only presses buttons never takes steering from tilt.
+6. The **P1** and **P2** chips in the HUD are green while connected, blink while a joystick is reconnecting and are faint when the place is open. If P2 is gone for more than 1 s, P1's **A** jumps until P2 is back; if P1 is gone, P2's stick steers until P1 is back.
+7. A joystick that reboots keeps its place for 10 s, even mid-run, and the cards say so. After that its place is freed the next time a card is up.
+8. To leave, hold **SELECT** for 1 s while the title, pause or game over card is up. If P1 leaves, P2 becomes P1.
+9. Joining only works while a card is up, and a third joystick is ignored while both places are taken.
+
+All presses of one tick (touch, Space, both joysticks) are handled together: pause toggles once however many START presses arrive, and a touch JUMP plus an **A** in the same tick are one jump.
 
 ### Rules
 
@@ -132,6 +149,14 @@ python mosaico.py game sim --project projects/snowline --headless --frames 1800 
 PAD_RX_SCRIPT=projects/snowline/tests/pad_rx_scripts/solo.txt \
 python mosaico.py game sim --project projects/snowline --headless --frames 95 \
     --scenario projects/snowline/tests/joystick_solo.json
+# Two joysticks join (a third is ignored), P2 jumps, P2 reboots and rejoins, P2 pauses
+PAD_RX_SCRIPT=projects/snowline/tests/pad_rx_scripts/two_players.txt \
+python mosaico.py game sim --project projects/snowline --headless --frames 290 \
+    --scenario projects/snowline/tests/two_joysticks.json
+# P1 drops out: after 1 s P2's stick steers, until P1 is back
+PAD_RX_SCRIPT=projects/snowline/tests/pad_rx_scripts/p1_drop.txt \
+python mosaico.py game sim --project projects/snowline --headless --frames 165 \
+    --scenario projects/snowline/tests/two_joysticks.json
 ```
 
 `run_tests.py` also checks the end state of every replay (phase, score, state hash and so on).
@@ -170,6 +195,7 @@ snowline/
 │   ├── run_tests.py               # All of the above plus the replays and their end states
 │   ├── pad_rx_scripts/            # Joystick packet scripts for the replays
 │   ├── joystick_solo.json         # One joystick joins, starts, steers, jumps and pauses
+│   ├── two_joysticks.json         # Turns PAD on; the packet scripts do the rest
 │   ├── weave_and_crash.json       # Simulator replay
 │   ├── steer_and_jump.json        # Two-finger replay: steer and JUMP
 │   ├── ramp_and_spin.json         # Ride a ramp and land a 360
