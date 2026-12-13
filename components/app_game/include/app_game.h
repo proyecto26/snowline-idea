@@ -65,13 +65,15 @@ enum {
 };
 
 /** Touch targets in pixels, shared by the model and the view: the title-screen
- * tilt toggle, the HUD pause button and the pause-menu buttons. */
+ * TILT, PAD and CH buttons, the HUD pause button and the pause-menu buttons. */
 enum {
-    APP_GAME_TILT_BUTTON_X = 70,
+    APP_GAME_TILT_BUTTON_X = 56,
     APP_GAME_TILT_BUTTON_Y = 254,
-    APP_GAME_TILT_BUTTON_W = 160,
+    APP_GAME_TILT_BUTTON_W = 134,
     APP_GAME_TILT_BUTTON_H = 36,
-    APP_GAME_PAD_BUTTON_X = 250,      /**< Same row and size as the tilt toggle. */
+    APP_GAME_PAD_BUTTON_X = 200,      /**< Same row and size as the tilt toggle. */
+    APP_GAME_CH_BUTTON_X = 344,       /**< Same row, narrower. */
+    APP_GAME_CH_BUTTON_W = 80,
     APP_GAME_PAUSE_BUTTON_X = 364,
     APP_GAME_PAUSE_BUTTON_Y = 8,
     APP_GAME_PAUSE_BUTTON_W = 52,
@@ -82,6 +84,9 @@ enum {
     APP_GAME_MENU_RESUME_Y = 150,
     APP_GAME_MENU_TILT_Y = 208,
     APP_GAME_MENU_PAD_Y = 266,
+    APP_GAME_MENU_PAD_W = 142,        /**< PAD shares its row with CH. */
+    APP_GAME_MENU_CH_X = 280,
+    APP_GAME_MENU_CH_W = 70,
     APP_GAME_MENU_QUIT_Y = 324,
     APP_GAME_JUMP_BUTTON_X = 404,     /**< Center of the round JUMP button. */
     APP_GAME_JUMP_BUTTON_Y = 404,
@@ -97,6 +102,11 @@ enum {
 /** Controller slots: up to two Virtual Joysticks, P1 and P2. */
 enum {
     APP_GAME_MAX_PADS = 2,
+};
+
+/** Wi-Fi channels the CH button cycles through, the same as the joystick's. */
+enum {
+    APP_GAME_DEFAULT_CHANNEL = 1,     /**< 1, then 6, then 11, then 1 again. */
 };
 
 /** Radio state of the joystick receiver, shared by every slot. */
@@ -172,6 +182,7 @@ typedef struct {
     bool paused;
     bool tilt_enabled;          /**< Tilt steers when no finger or controller is used. */
     bool pad_enabled;           /**< PAD setting: listen for Virtual Joysticks. */
+    uint8_t channel;            /**< CH setting: Wi-Fi channel 1, 6 or 11, kept until restart. */
     app_game_radio_t radio;
     app_game_slot_status_t slot[APP_GAME_MAX_PADS];   /**< slot[0] is P1. */
     uint8_t role[APP_GAME_MAX_PADS];  /**< APP_GAME_ROLE_* flags each slot holds now. */
@@ -260,6 +271,9 @@ void app_game_set_tilt_enabled(app_game_handle_t handle, bool enabled);
 void app_game_set_inputs(app_game_handle_t handle, const app_game_inputs_t *inputs);
 /** Turn the PAD setting on or off; the title and pause menus also toggle it. */
 void app_game_set_pad_enabled(app_game_handle_t handle, bool enabled);
+/** Move the CH setting to the next channel: 1, 6, 11, then 1 again. The CH
+ * button on the title and pause menus does the same. NULL is a no-op. */
+void app_game_next_channel(app_game_handle_t handle);
 /** Resolve the presses reported since the previous tick, then advance one
  * fixed tick unless paused. NULL is a no-op; no rendering. */
 void app_game_update(app_game_handle_t handle);

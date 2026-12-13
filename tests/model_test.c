@@ -774,9 +774,59 @@ static int test_gates_stay_clear(void)
     return 0;
 }
 
+static void tap(app_game_handle_t g, int32_t x, int32_t y)
+{
+    app_game_set_pointer(g, x, y, true);
+    app_game_set_pointer(g, x, y, false);
+    app_game_update(g);
+}
+
+/* CH starts on 1 and cycles 1, 6, 11 from the title card and the pause menu,
+ * survives quitting to the title, and never toggles TILT or PAD or starts a run. */
+static int test_channel(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    CHECK(w->channel == APP_GAME_DEFAULT_CHANNEL && w->channel == 1);
+    const int32_t ch_x = APP_GAME_CH_BUTTON_X + APP_GAME_CH_BUTTON_W / 2, row_y = APP_GAME_TILT_BUTTON_Y + 10;
+    const uint8_t cycle[] = {6, 11, 1, 6};
+    for (unsigned i = 0; i < sizeof(cycle); ++i) {
+        tap(g, ch_x, row_y);
+        CHECK(w->channel == cycle[i]);
+        CHECK(w->phase == APP_GAME_PHASE_MENU && w->tilt_enabled && !w->pad_enabled);
+    }
+    tap(g, APP_GAME_CH_BUTTON_X, row_y);                       /* Left and right edges. */
+    tap(g, APP_GAME_CH_BUTTON_X + APP_GAME_CH_BUTTON_W - 1, row_y);
+    CHECK(w->channel == 1 && w->phase == APP_GAME_PHASE_MENU);
+    tap(g, APP_GAME_TILT_BUTTON_X + APP_GAME_TILT_BUTTON_W - 1, row_y);   /* TILT's right edge. */
+    CHECK(!w->tilt_enabled && w->channel == 1);
+    tap(g, APP_GAME_PAD_BUTTON_X + APP_GAME_TILT_BUTTON_W - 1, row_y);    /* PAD's right edge. */
+    CHECK(w->pad_enabled && w->channel == 1 && w->phase == APP_GAME_PHASE_MENU);
+    app_game_next_channel(g);
+    app_game_next_channel(NULL);
+    CHECK(w->channel == 6);
+    tap_to_start(g);
+    CHECK(w->phase == APP_GAME_PHASE_PLAY && w->channel == 6);
+    tap(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10);
+    CHECK(w->paused);
+    tap(g, APP_GAME_MENU_CH_X + 10, APP_GAME_MENU_PAD_Y + 10);
+    CHECK(w->channel == 11 && w->paused && w->pad_enabled);
+    tap(g, APP_GAME_MENU_BUTTON_X + APP_GAME_MENU_PAD_W + 2, APP_GAME_MENU_PAD_Y + 10);   /* The gap. */
+    CHECK(w->channel == 11 && w->paused && w->pad_enabled);
+    tap(g, APP_GAME_MENU_BUTTON_X + APP_GAME_MENU_PAD_W - 1, APP_GAME_MENU_PAD_Y + 10);
+    CHECK(!w->pad_enabled && w->channel == 11);
+    tap(g, 240, APP_GAME_MENU_QUIT_Y + 10);
+    CHECK(w->phase == APP_GAME_PHASE_MENU && w->channel == 11);
+    app_game_reset(g);
+    CHECK(w->channel == 11);                                   /* Kept until the board restarts. */
+    app_game_destroy(&g);
+    return 0;
+}
+
 int main(void)
 {
-    if (test_gates_score() || test_tree_crash_then_over() || test_tilt_and_pause() || test_joystick() || test_pause_during_crash() || test_jump_over_pine() ||
+    if (test_gates_score() || test_tree_crash_then_over() || test_tilt_and_pause() || test_channel() || test_joystick() || test_pause_during_crash() || test_jump_over_pine() ||
             test_land_on_pine_crashes() || test_steer_and_jump_two_fingers() || test_pad_a_jumps() ||
             test_ramp_launches_big_jump() || test_ramp_jump_clears_pine() || test_spin_lands_for_bonus() || test_p2_spins_off_ramp() ||
             test_land_mid_spin_crashes() || test_skier_collision_crashes() || test_jump_over_skier() ||

@@ -55,6 +55,7 @@ On a blank or unverified board run `python mosaico.py recover` first.
 | Escape an avalanche wave | **JUMP** while the button flashes **JUMP!** |
 | Turn tilt on or off | **TILT** button on the title screen or in the pause menu |
 | Use a joystick | **PAD** button on the title screen or in the pause menu, then **A** on the joystick |
+| Pick the joystick channel | **CH** button next to **PAD**: each tap goes 1, 6, 11, then back to 1 |
 | Play with two joysticks | P1 steers, P2 jumps: see [Playing with two joysticks](#playing-with-two-joysticks) |
 | Pause | Pause button at the top right |
 | Resume | **RESUME**, which also re-levels tilt to how you hold the board |
@@ -64,6 +65,8 @@ The angle you hold the board at when a run starts counts as level, and about 20�
 ### Virtual Joystick
 
 Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) Idea on a second ESP-Mosaico and turn **PAD** on. Press **A** on the joystick while the title, pause or game over card is up to join; that press only joins. The cards show each joystick's place and the **P1** chip in the HUD turns green while it is connected. The stick steers, **A** starts a run, resumes or jumps, and **START** pauses or resumes. A finger wins over the joystick, and the joystick wins over tilt once its stick has moved, so pressing only buttons leaves tilt steering. The radio only starts when PAD is first turned on. A joystick that reboots gets its place back within 10 s, and holding **SELECT** for 1 s on a card leaves.
+
+Set the joystick and the game to the same channel with **CH** on each of them. It starts on 1 and is kept until the board restarts. Different tables use different channels (1, 6 or 11) to avoid hearing each other's joysticks; players of one game share a channel. With PAD on, the title card shows the channel in use under the buttons, for example **PAD CH 6**. Changing it doesn't free a place: a joystick left on the old channel goes silent and gets its place back if it moves to the new channel within 10 s.
 
 A second joystick can join as P2: see [Playing with two joysticks](#playing-with-two-joysticks).
 
@@ -110,7 +113,7 @@ Or one at a time:
 cd projects/snowline
 # The vendored receiver still matches the Virtual Joystick release
 shasum -a 256 -c components/pad_rx/pad_rx.sha256
-# Rules: gate scoring with an autopilot, crash flow, tilt, pause, joystick, jumps, ramps, spins,
+# Rules: gate scoring with an autopilot, crash flow, tilt, pause, CH, joystick, jumps, ramps, spins,
 # other skiers and dogs
 mkdir -p build-test && cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_game/include \
    tests/model_test.c components/app_game/app_game.c -lm -o build-test/model_test && build-test/model_test
@@ -133,6 +136,8 @@ python mosaico.py game sim --project projects/snowline --headless --frames 2400 
     --scenario projects/snowline/tests/weave_and_crash.json
 python mosaico.py game sim --project projects/snowline --headless --frames 240 \
     --scenario projects/snowline/tests/tilt_and_pause.json
+python mosaico.py game sim --project projects/snowline --headless --frames 100 \
+    --scenario projects/snowline/tests/channel_button.json
 python mosaico.py game sim --project projects/snowline --headless --frames 240 \
     --scenario projects/snowline/tests/steer_and_jump.json
 python mosaico.py game sim --project projects/snowline --headless --frames 600 \
@@ -167,7 +172,7 @@ The RNG uses a fixed seed, so the same inputs always produce the same run.
 
 ### Vendored joystick receiver
 
-`components/pad_rx/` and `components/app_pad/` are copied unchanged from the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) repository at tag [`v0.2.0`](https://github.com/proyecto26/virtual-joystick-idea/releases/tag/v0.2.0), the first release with the two-slot receiver. `pad_rx.sha256` lists the copied files, and `shasum -a 256 -c components/pad_rx/pad_rx.sha256` (also run by `tests/run_tests.py`) fails if any of them is edited here. To update, follow [components/pad_rx/README.md](components/pad_rx/README.md#vendoring).
+`components/pad_rx/` and `components/app_pad/` are copied unchanged from the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) repository at commit [`f66750a`](https://github.com/proyecto26/virtual-joystick-idea/commit/f66750a), the first with the channel setting (`pad_rx_set_channel`). It moves to tag `v0.3.0` once that release is tagged. `pad_rx.sha256` lists the copied files, and `shasum -a 256 -c components/pad_rx/pad_rx.sha256` (also run by `tests/run_tests.py`) fails if any of them is edited here. To update, follow [components/pad_rx/README.md](components/pad_rx/README.md#vendoring).
 
 ---
 
@@ -196,6 +201,7 @@ snowline/
 │   ├── pad_rx_scripts/            # Joystick packet scripts for the replays
 │   ├── joystick_solo.json         # One joystick joins, starts, steers, jumps and pauses
 │   ├── two_joysticks.json         # Turns PAD on; the packet scripts do the rest
+│   ├── channel_button.json        # CH cycles on the title card and in the pause menu
 │   ├── weave_and_crash.json       # Simulator replay
 │   ├── steer_and_jump.json        # Two-finger replay: steer and JUMP
 │   ├── ramp_and_spin.json         # Ride a ramp and land a 360

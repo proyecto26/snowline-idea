@@ -517,7 +517,7 @@ static void draw_slot_line(const app_game_world_t *w, int slot, int cx, int y)
 static const char *claim_text(const app_game_world_t *w, const char *next)
 {
     if (w->radio == APP_GAME_RADIO_STARTING) {
-        return "Starting radio...";
+        return TextFormat("Starting radio on CH %u...", (unsigned)w->channel);
     }
     if (w->radio == APP_GAME_RADIO_NO_RADIO) {
         return "Radio unavailable";
@@ -562,13 +562,21 @@ static bool any_slot_connected(const app_game_world_t *w)
     return false;
 }
 
+static void draw_button(int x, int y, int w, const char *label, Color fill, Color ink)
+{
+    const Rectangle r = {(float)x, (float)y, (float)w, (float)APP_GAME_MENU_BUTTON_H};
+    DrawRectangleRounded(r, 0.5f, 8, fill);
+    DrawText(label, x + (w - MeasureText(label, 20)) / 2, y + 12, 20, ink);
+}
+
 static void draw_menu_button(int y, const char *label, Color fill, Color ink)
 {
-    const Rectangle r = {(float)APP_GAME_MENU_BUTTON_X, (float)y,
-                         (float)APP_GAME_MENU_BUTTON_W, (float)APP_GAME_MENU_BUTTON_H};
-    DrawRectangleRounded(r, 0.5f, 8, fill);
-    DrawText(label, APP_GAME_MENU_BUTTON_X + (APP_GAME_MENU_BUTTON_W - MeasureText(label, 20)) / 2,
-             y + 12, 20, ink);
+    draw_button(APP_GAME_MENU_BUTTON_X, y, APP_GAME_MENU_BUTTON_W, label, fill, ink);
+}
+
+static const char *channel_label(const app_game_world_t *w)
+{
+    return TextFormat("CH %u", (unsigned)w->channel);
 }
 
 static void draw_pause_menu(const app_game_world_t *w, int width, int height)
@@ -580,8 +588,10 @@ static void draw_pause_menu(const app_game_world_t *w, int width, int height)
     draw_menu_button(APP_GAME_MENU_RESUME_Y, "RESUME", TEXT_ACCENT, NAVY);
     draw_menu_button(APP_GAME_MENU_TILT_Y, w->tilt_enabled ? "TILT: ON" : "TILT: OFF",
                      Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
-    draw_menu_button(APP_GAME_MENU_PAD_Y, w->pad_enabled ? "PAD: ON" : "PAD: OFF",
-                     Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
+    draw_button(APP_GAME_MENU_BUTTON_X, APP_GAME_MENU_PAD_Y, APP_GAME_MENU_PAD_W,
+                w->pad_enabled ? "PAD: ON" : "PAD: OFF", Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
+    draw_button(APP_GAME_MENU_CH_X, APP_GAME_MENU_PAD_Y, APP_GAME_MENU_CH_W, channel_label(w),
+                Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
     draw_menu_button(APP_GAME_MENU_QUIT_Y, "QUIT TO MENU", Fade(FLAG_RED, 0.9f), TEXT_MAIN);
     if (w->pad_enabled) {
         const int y = APP_GAME_MENU_QUIT_Y + APP_GAME_MENU_BUTTON_H + 8;
@@ -597,13 +607,11 @@ static void draw_pause_menu(const app_game_world_t *w, int width, int height)
     }
 }
 
-static void draw_toggle(int x, const char *label, bool on)
+static void draw_toggle(int x, int w, const char *label, bool on)
 {
-    const Rectangle r = {(float)x, (float)APP_GAME_TILT_BUTTON_Y,
-                         (float)APP_GAME_TILT_BUTTON_W, (float)APP_GAME_TILT_BUTTON_H};
+    const Rectangle r = {(float)x, (float)APP_GAME_TILT_BUTTON_Y, (float)w, (float)APP_GAME_TILT_BUTTON_H};
     DrawRectangleRounded(r, 0.5f, 8, on ? TEXT_ACCENT : Fade(TEXT_MAIN, 0.25f));
-    DrawText(label, x + (APP_GAME_TILT_BUTTON_W - MeasureText(label, 20)) / 2,
-             APP_GAME_TILT_BUTTON_Y + 8, 20, on ? NAVY : TEXT_MAIN);
+    DrawText(label, x + (w - MeasureText(label, 20)) / 2, APP_GAME_TILT_BUTTON_Y + 8, 20, on ? NAVY : TEXT_MAIN);
 }
 
 static void draw_title_card(const app_game_world_t *w, int width, int height)
@@ -629,16 +637,20 @@ static void draw_title_card(const app_game_world_t *w, int width, int height)
     if (w->best > 0) {
         text_centered(TextFormat("BEST %lu", (unsigned long)w->best), CARD_Y + 274, 18, TEXT_ACCENT, width);
     }
-    draw_toggle(APP_GAME_TILT_BUTTON_X, w->tilt_enabled ? "TILT: ON" : "TILT: OFF", w->tilt_enabled);
-    draw_toggle(APP_GAME_PAD_BUTTON_X, w->pad_enabled ? "PAD: ON" : "PAD: OFF", w->pad_enabled);
+    draw_toggle(APP_GAME_TILT_BUTTON_X, APP_GAME_TILT_BUTTON_W, w->tilt_enabled ? "TILT: ON" : "TILT: OFF",
+                w->tilt_enabled);
+    draw_toggle(APP_GAME_PAD_BUTTON_X, APP_GAME_TILT_BUTTON_W, w->pad_enabled ? "PAD: ON" : "PAD: OFF",
+                w->pad_enabled);
+    draw_toggle(APP_GAME_CH_BUTTON_X, APP_GAME_CH_BUTTON_W, channel_label(w), false);
     const bool pads = w->pad_enabled && any_slot_connected(w);
     if (w->pad_enabled) {
         draw_slot_line(w, 0, width / 2 - 95, CARD_Y + 120);
         draw_slot_line(w, 1, width / 2 + 95, CARD_Y + 120);
         text_centered(claim_text(w, over ? "ski again" : "ski"), CARD_Y + 143, PAD_TEXT, TEXT_ACCENT, width);
-        if (any_slot_taken(w)) {
-            text_centered("Hold SELECT 1 s to leave", CARD_Y + 208, PAD_TEXT, Fade(TEXT_MAIN, 0.7f), width);
-        }
+        /* The channel in use, under the buttons that set it. */
+        const char *link = any_slot_taken(w) ? TextFormat("PAD CH %u | Hold SELECT 1 s to leave", (unsigned)w->channel) :
+                           TextFormat("PAD CH %u", (unsigned)w->channel);
+        text_centered(link, CARD_Y + 208, PAD_TEXT, Fade(TEXT_MAIN, 0.7f), width);
     }
     if ((w->tick / 15U) % 2U == 0U) {
         const char *start = pads ? (over ? "TAP OR A TO SKI AGAIN" : "TAP OR A TO SKI") :
