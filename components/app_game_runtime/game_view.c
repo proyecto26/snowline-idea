@@ -419,7 +419,7 @@ static void draw_hud(const app_game_world_t *w, int width)
     DrawText(TextFormat("SCORE %lu", (unsigned long)w->score), HUD_INSET_X, 20, 20, TEXT_MAIN);
     DrawText(TextFormat("GATES %lu", (unsigned long)w->gates), 210, 20, 20, TEXT_ACCENT);
     if (w->pad_enabled) {
-        const bool connected = w->pad_status == APP_GAME_PAD_CONNECTED;
+        const bool connected = w->slot[0] == APP_GAME_SLOT_CONNECTED;
         DrawCircle(PAD_DOT_X, 29, 6.0f, connected ? PAD_ON : Fade(TEXT_MAIN, 0.3f));
     }
     /* Pause button: two bars in a rounded chip. */
@@ -463,15 +463,21 @@ static void draw_toggle(int x, const char *label, bool on)
              APP_GAME_TILT_BUTTON_Y + 8, 20, on ? NAVY : TEXT_MAIN);
 }
 
-static const char *pad_status_text(app_game_pad_status_t status)
+/* Radio state, then P1's slot: a joystick joins with an A press. */
+static const char *pad_status_text(const app_game_world_t *w)
 {
-    switch (status) {
-    case APP_GAME_PAD_CONNECTED: return "Joystick connected";
-    case APP_GAME_PAD_NO_RADIO: return "Radio unavailable";
-    case APP_GAME_PAD_WAITING: return "Waiting for a joystick...";
-    case APP_GAME_PAD_STARTING: return "Starting radio...";
-    case APP_GAME_PAD_OFF:
-    default: return "";
+    switch (w->radio) {
+    case APP_GAME_RADIO_NO_RADIO: return "Radio unavailable";
+    case APP_GAME_RADIO_STARTING: return "Starting radio...";
+    case APP_GAME_RADIO_OFF: return "";
+    case APP_GAME_RADIO_LISTENING:
+    default: break;
+    }
+    switch (w->slot[0]) {
+    case APP_GAME_SLOT_CONNECTED: return "Joystick connected";
+    case APP_GAME_SLOT_RESERVED: return "Joystick reconnecting...";
+    case APP_GAME_SLOT_EMPTY:
+    default: return "Press A on a joystick to join";
     }
 }
 
@@ -499,8 +505,8 @@ static void draw_title_card(const app_game_world_t *w, int width, int height)
     draw_toggle(APP_GAME_TILT_BUTTON_X, w->tilt_enabled ? "TILT: ON" : "TILT: OFF", w->tilt_enabled);
     draw_toggle(APP_GAME_PAD_BUTTON_X, w->pad_enabled ? "PAD: ON" : "PAD: OFF", w->pad_enabled);
     if (w->pad_enabled) {
-        text_centered(pad_status_text(w->pad_status), CARD_Y + 208, 16,
-                      w->pad_status == APP_GAME_PAD_CONNECTED ? PAD_ON : TEXT_MAIN, width);
+        text_centered(pad_status_text(w), CARD_Y + 208, 16,
+                      w->slot[0] == APP_GAME_SLOT_CONNECTED ? PAD_ON : TEXT_MAIN, width);
     }
     if ((w->tick / 15U) % 2U == 0U) {
         text_centered(over ? "TAP TO SKI AGAIN" : "TAP TO SKI", CARD_Y + 238, 24, TEXT_MAIN, width);

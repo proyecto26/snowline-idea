@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /* Host test for the vendored Virtual Joystick decoder:
- *   mkdir -p build-test && cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_pad_rx/include \
- *      tests/pad_packet_test.c components/app_pad_rx/pad_packet.c -o build-test/pad_packet_test \
+ *   mkdir -p build-test && cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_pad/include \
+ *      tests/pad_packet_test.c components/app_pad/pad_packet.c -o build-test/pad_packet_test \
  *      && build-test/pad_packet_test */
 #include <stdio.h>
 #include <string.h>

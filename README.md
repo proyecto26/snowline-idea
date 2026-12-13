@@ -62,7 +62,7 @@ The angle you hold the board at when a run starts counts as level, and about 20�
 
 ### Virtual Joystick
 
-Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) Idea on a second ESP-Mosaico and turn **PAD** on. The title screen shows the link status and a dot next to the pause button turns green while a joystick is connected. The stick steers, **A** starts a run or resumes, and **START** pauses or resumes. A finger wins over the joystick, and the joystick wins over tilt. The radio only starts when PAD is first turned on.
+Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) Idea on a second ESP-Mosaico and turn **PAD** on. Press **A** on the joystick while the title, pause or game over card is up to join; that press only joins. The title screen shows the link status and a dot next to the pause button turns green while the joystick is connected. The stick steers, **A** starts a run, resumes or jumps, and **START** pauses or resumes. A finger wins over the joystick, and the joystick wins over tilt. The radio only starts when PAD is first turned on. A joystick that reboots gets its place back within 10 s, and holding **SELECT** for 1 s on a card leaves.
 
 ### Rules
 
@@ -81,21 +81,30 @@ Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) 
 ## Tests
 
 ```bash
+# Everything below in one go (from the workspace root): vendored receiver hashes, unit tests, replays
+python3 projects/snowline/tests/run_tests.py
+```
+
+Or one at a time:
+
+```bash
+cd projects/snowline
+# The vendored receiver still matches the Virtual Joystick release
+shasum -a 256 -c components/pad_rx/pad_rx.sha256
 # Rules: gate scoring with an autopilot, crash flow, tilt, pause, joystick, jumps, ramps, spins,
 # other skiers and dogs
-cd projects/snowline
 mkdir -p build-test && cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_game/include \
    tests/model_test.c components/app_game/app_game.c -lm -o build-test/model_test && build-test/model_test
 # Avalanche chase and surf rescue: timing, precedence, rescue and pause (white-box, builds the rules in)
 cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_game/include \
    tests/avalanche_test.c -lm -o build-test/avalanche_test && build-test/avalanche_test
-# Joystick receiver state machine
-cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_pad_rx/include -Icomponents/app_pad_rx \
-   tests/pad_rx_test.c components/app_pad_rx/pad_rx_core.c components/app_pad_rx/pad_packet.c \
-   -o build-test/pad_rx_test && build-test/pad_rx_test
+# Joystick path into the game: the vendored receiver core with several joysticks, mapped to model input
+cc -std=c11 -Wall -Wextra -Werror tests/pad_input_test.c components/pad_rx/pad_rx_core.c \
+   components/app_pad/pad_packet.c components/app_game_runtime/pad_input.c components/app_game/app_game.c \
+   -lm -o build-test/pad_input_test && build-test/pad_input_test
 # Joystick packet decoder
-cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_pad_rx/include \
-   tests/pad_packet_test.c components/app_pad_rx/pad_packet.c -o build-test/pad_packet_test && build-test/pad_packet_test
+cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_pad/include \
+   tests/pad_packet_test.c components/app_pad/pad_packet.c -o build-test/pad_packet_test && build-test/pad_packet_test
 
 # Recorded replays in the Host simulator (from the workspace root)
 python mosaico.py game sim --project projects/snowline --headless --frames 2400 \
@@ -114,9 +123,21 @@ python mosaico.py game sim --project projects/snowline --headless --frames 2000 
     --scenario projects/snowline/tests/avalanche_rescue.json
 python mosaico.py game sim --project projects/snowline --headless --frames 1800 \
     --scenario projects/snowline/tests/avalanche_buried.json
+# Joystick replays: the packet script feeds the Host receiver stand-in
+PAD_RX_SCRIPT=projects/snowline/tests/pad_rx_scripts/solo.txt \
+python mosaico.py game sim --project projects/snowline --headless --frames 95 \
+    --scenario projects/snowline/tests/joystick_solo.json
 ```
 
+`run_tests.py` also checks the end state of every replay (phase, score, state hash and so on).
+A packet script's `player` column is checked as it plays, and a mismatch stops the simulator.
+The format is in [components/pad_rx/README.md](components/pad_rx/README.md#packet-script).
+
 The RNG uses a fixed seed, so the same inputs always produce the same run.
+
+### Vendored joystick receiver
+
+`components/pad_rx/` and `components/app_pad/` are copied unchanged from the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) repository at tag [`v0.2.0`](https://github.com/proyecto26/virtual-joystick-idea/releases/tag/v0.2.0), the first release with the two-slot receiver. `pad_rx.sha256` lists the copied files, and `shasum -a 256 -c components/pad_rx/pad_rx.sha256` (also run by `tests/run_tests.py`) fails if any of them is edited here. To update, follow [components/pad_rx/README.md](components/pad_rx/README.md#vendoring).
 
 ---
 
@@ -129,13 +150,20 @@ snowline/
 │   │   ├── include/app_game.h     # Public API and read-only world view
 │   │   └── app_game.c
 │   ├── app_game_runtime/          # Engine adapter: input, IMU, joystick, state JSON
-│       ├── app_game_runtime.c
+│   │   ├── app_game_runtime.c
+│   │   ├── pad_input.c            # Receiver slots to model input
 │   │   └── game_view.c            # Vector drawing of the slope, skier and menus
-│   └── app_pad_rx/                # Virtual Joystick receiver (ESP-NOW) and Host stand-in
+│   ├── pad_rx/                    # Vendored: Virtual Joystick receiver, two slots, Host stand-in
+│   └── app_pad/                   # Vendored: the joystick packet decoder pad_rx uses
 ├── main/game_entry.c              # Selects the game module for the Engine
 ├── tests/
 │   ├── model_test.c               # Host unit tests for the rules
 │   ├── avalanche_test.c           # White-box tests for the avalanche chase
+│   ├── pad_input_test.c           # Vendored receiver core plus pad_input.c, several joysticks
+│   ├── pad_packet_test.c          # Joystick packet decoder
+│   ├── run_tests.py               # All of the above plus the replays and their end states
+│   ├── pad_rx_scripts/            # Joystick packet scripts for the replays
+│   ├── joystick_solo.json         # One joystick joins, starts, steers, jumps and pauses
 │   ├── weave_and_crash.json       # Simulator replay
 │   ├── steer_and_jump.json        # Two-finger replay: steer and JUMP
 │   ├── ramp_and_spin.json         # Ride a ramp and land a 360

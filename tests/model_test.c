@@ -167,9 +167,12 @@ static int test_tilt_and_pause(void)
     return 0;
 }
 
-static app_game_pad_t pad(app_game_pad_status_t status, float x, bool a, bool start)
+/* One tick of receiver input with only P1 in a slot. */
+static app_game_inputs_t solo(app_game_slot_status_t status, float x, bool a_pressed, bool start_pressed)
 {
-    return (app_game_pad_t) {status, x, a, start, false, false};
+    app_game_inputs_t in = {.radio = APP_GAME_RADIO_LISTENING};
+    in.pad[0] = (app_game_pad_t) {status, x, a_pressed, start_pressed};
+    return in;
 }
 
 static int test_joystick(void)
@@ -178,25 +181,23 @@ static int test_joystick(void)
     CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
     const app_game_world_t *w = app_game_world(g);
     CHECK(!w->pad_enabled);
-    app_game_pad_t p = pad(APP_GAME_PAD_CONNECTED, 0.0f, true, false);
-    app_game_set_pad(g, &p);
-    CHECK(w->phase == APP_GAME_PHASE_MENU);            /* PAD off: ignored. */
+    app_game_inputs_t p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, true, false);
+    app_game_set_inputs(g, &p);
+    CHECK(w->phase == APP_GAME_PHASE_MENU && w->slot[0] == APP_GAME_SLOT_EMPTY);   /* PAD off: ignored. */
 
     /* The title's PAD toggle turns it on; A starts a run on press. */
     app_game_set_pointer(g, APP_GAME_PAD_BUTTON_X + 10, APP_GAME_TILT_BUTTON_Y + 10, true);
     app_game_set_pointer(g, APP_GAME_PAD_BUTTON_X + 10, APP_GAME_TILT_BUTTON_Y + 10, false);
     CHECK(w->pad_enabled && w->phase == APP_GAME_PHASE_MENU);
-    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, true, false);
-    p.a_pressed = true;                                /* The receiver reports the first press. */
-    app_game_set_pad(g, &p);
-    p.a_pressed = false;
-    CHECK(w->phase == APP_GAME_PHASE_PLAY && w->pad_status == APP_GAME_PAD_CONNECTED);
+    app_game_set_inputs(g, &p);
+    CHECK(w->phase == APP_GAME_PHASE_PLAY && w->slot[0] == APP_GAME_SLOT_CONNECTED);
+    CHECK(w->radio == APP_GAME_RADIO_LISTENING);
 
     /* Stick right steers right, and beats tilt. */
     app_game_set_tilt(g, -0.45f, 0.0f);
-    p = pad(APP_GAME_PAD_CONNECTED, 1.0f, true, false);
+    p = solo(APP_GAME_SLOT_CONNECTED, 1.0f, false, false);
     for (int i = 0; i < 15; ++i) {
-        app_game_set_pad(g, &p);
+        app_game_set_inputs(g, &p);
         app_game_update(g);
     }
     CHECK(w->skier.x > 300.0f);
@@ -204,75 +205,61 @@ static int test_joystick(void)
     /* A finger beats the stick. */
     for (int i = 0; i < 30; ++i) {
         app_game_set_pointer(g, 100, 420, true);
-        app_game_set_pad(g, &p);
+        app_game_set_inputs(g, &p);
         app_game_update(g);
     }
     CHECK(w->skier.x < 140.0f);
     app_game_set_pointer(g, 100, 420, false);
 
-    /* START pauses on press, START again resumes. */
-    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, false, true);
-    app_game_set_pad(g, &p);
+    /* START pauses on press, a sample without a press changes nothing, START
+     * again resumes. */
+    p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, false, true);
+    app_game_set_inputs(g, &p);
     CHECK(w->paused);
-    app_game_set_pad(g, &p);                           /* Still held: no change. */
+    p.pad[0].start_pressed = false;
+    app_game_set_inputs(g, &p);
     CHECK(w->paused);
-    p.start = false;
-    app_game_set_pad(g, &p);
-    p.start = true;
-    app_game_set_pad(g, &p);
+    p.pad[0].start_pressed = true;
+    app_game_set_inputs(g, &p);
     CHECK(!w->paused);
 
-    /* START pressed and released between two samples still pauses, once. */
-    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, false, false);
-    p.start_pressed = true;
-    app_game_set_pad(g, &p);
+    /* START pauses, A resumes. */
+    app_game_set_inputs(g, &p);
     CHECK(w->paused);
-    p.start_pressed = false;
-    app_game_set_pad(g, &p);
-    CHECK(w->paused);
-    p.a_pressed = true;                                /* A resumes. */
-    app_game_set_pad(g, &p);
-    CHECK(!w->paused);
+    p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, true, false);
+    app_game_set_inputs(g, &p);
+    CHECK(!w->paused && !w->airborne);                 /* Resuming does not also jump. */
 
     /* Silence: the stick no longer steers and tilt takes over again. */
     const float x = w->skier.x;
     app_game_set_tilt(g, -0.9f, 0.0f);                 /* Resume re-levelled at -0.45. */
-    p = pad(APP_GAME_PAD_WAITING, 1.0f, false, false);
+    p = solo(APP_GAME_SLOT_RESERVED, 0.0f, false, false);
     for (int i = 0; i < 15; ++i) {
-        app_game_set_pad(g, &p);
+        app_game_set_inputs(g, &p);
         app_game_update(g);
     }
-    CHECK(w->pad_status == APP_GAME_PAD_WAITING && w->skier.x > x);   /* Mirrored tilt goes right. */
+    CHECK(w->slot[0] == APP_GAME_SLOT_RESERVED && w->skier.x > x);   /* Mirrored tilt goes right. */
 
-    /* The pause menu's PAD entry turns it off. */
+    /* The pause menu's PAD entry turns it off and forgets the slots. */
     app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, true);
     app_game_set_pointer(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10, false);
     app_game_set_pointer(g, 240, APP_GAME_MENU_PAD_Y + 10, true);
-    CHECK(!w->pad_enabled && w->pad_status == APP_GAME_PAD_OFF);
+    CHECK(!w->pad_enabled && w->radio == APP_GAME_RADIO_OFF && w->slot[0] == APP_GAME_SLOT_EMPTY);
     app_game_destroy(&g);
     return 0;
 }
 
-/* Seldon review: a held START across a link timeout must not act twice. */
-static int test_reconnect_is_not_a_press(void)
+/* P2 has no role yet: its presses and stick are ignored. */
+static int test_second_slot_ignored(void)
 {
     app_game_handle_t g = NULL;
     CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
     const app_game_world_t *w = app_game_world(g);
     app_game_set_pad_enabled(g, true);
-    app_game_pad_t p = pad(APP_GAME_PAD_CONNECTED, 0.0f, false, false);
-    p.a_pressed = true;
-    app_game_set_pad(g, &p);                           /* A starts a run. */
-    CHECK(w->phase == APP_GAME_PHASE_PLAY);
-    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, false, true);
-    p.start_pressed = true;
-    app_game_set_pad(g, &p);
-    CHECK(w->paused);
-    p = pad(APP_GAME_PAD_WAITING, 0.0f, false, false); /* Link drops, START still held. */
-    app_game_set_pad(g, &p);
-    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, false, true);
-    app_game_set_pad(g, &p);                           /* Back, held, no press event. */
-    CHECK(w->paused);
+    app_game_inputs_t p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, false, false);
+    p.pad[1] = (app_game_pad_t) {APP_GAME_SLOT_CONNECTED, 1.0f, true, true};
+    app_game_set_inputs(g, &p);
+    CHECK(w->phase == APP_GAME_PHASE_MENU && w->slot[1] == APP_GAME_SLOT_CONNECTED);
     app_game_destroy(&g);
     return 0;
 }
@@ -300,16 +287,15 @@ static int test_pause_during_crash(void)
     CHECK(w->phase == APP_GAME_PHASE_CRASH);
     app_game_set_pointer(g, 240, 300, false);
     app_game_set_pad_enabled(g, true);
-    app_game_pad_t p = pad(APP_GAME_PAD_CONNECTED, 0.0f, false, false);
-    p.start_pressed = true;
-    app_game_set_pad(g, &p);
+    app_game_inputs_t p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, false, true);
+    app_game_set_inputs(g, &p);
     CHECK(w->paused);
     const uint32_t tick = w->tick;
     for (int i = 0; i < 30 * 5; ++i) {
         app_game_update(g);                            /* Five paused seconds. */
     }
     CHECK(w->tick == tick && w->phase == APP_GAME_PHASE_CRASH);
-    app_game_set_pad(g, &p);                           /* START again resumes. */
+    app_game_set_inputs(g, &p);                        /* START again resumes. */
     CHECK(!w->paused);
     for (int i = 0; i < 30 * 4; ++i) {
         app_game_update(g);
@@ -422,11 +408,10 @@ static int test_pad_a_jumps(void)
     CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
     const app_game_world_t *w = app_game_world(g);
     app_game_set_pad_enabled(g, true);
-    app_game_pad_t p = pad(APP_GAME_PAD_CONNECTED, 0.0f, false, false);
-    p.a_pressed = true;
-    app_game_set_pad(g, &p);                           /* Starts the run. */
+    app_game_inputs_t p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, true, false);
+    app_game_set_inputs(g, &p);                        /* Starts the run. */
     CHECK(w->phase == APP_GAME_PHASE_PLAY && !w->airborne);
-    app_game_set_pad(g, &p);                           /* A again: jump. */
+    app_game_set_inputs(g, &p);                        /* A again: jump. */
     CHECK(w->airborne);
     app_game_destroy(&g);
     return 0;
@@ -759,7 +744,7 @@ static int test_gates_stay_clear(void)
 int main(void)
 {
     if (test_gates_score() || test_tree_crash_then_over() || test_tilt_and_pause() || test_joystick() ||
-            test_reconnect_is_not_a_press() || test_pause_during_crash() || test_jump_over_pine() ||
+            test_second_slot_ignored() || test_pause_during_crash() || test_jump_over_pine() ||
             test_land_on_pine_crashes() || test_steer_and_jump_two_fingers() || test_pad_a_jumps() ||
             test_ramp_launches_big_jump() || test_ramp_jump_clears_pine() || test_spin_lands_for_bonus() ||
             test_land_mid_spin_crashes() || test_skier_collision_crashes() || test_jump_over_skier() ||
