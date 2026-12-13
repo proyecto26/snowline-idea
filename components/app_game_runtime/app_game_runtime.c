@@ -59,8 +59,7 @@ static void input(void *value, const raylib_lite_game_input_v1_t *event)
             app_game_reset(state->game);
         }
         if (event->code == GAME_ACTION_PAUSE) {
-            const app_game_world_t *world = app_game_world(state->game);
-            app_game_set_paused(state->game, world && !world->paused);
+            app_game_toggle_pause(state->game);
         }
     }
 }
@@ -137,6 +136,12 @@ static const char *slot_name(app_game_slot_status_t slot)
     return (unsigned)slot < sizeof(names) / sizeof(names[0]) ? names[slot] : "unknown";
 }
 
+static const char *role_name(uint8_t role)
+{
+    static const char *const names[] = {"none", "steer", "jump", "steer+jump"};
+    return names[role & (APP_GAME_ROLE_STEER | APP_GAME_ROLE_JUMP)];
+}
+
 static uint32_t state_hash(const void *value)
 {
     const app_game_world_t *w = app_game_world(((const host_state_t *)value)->game);
@@ -178,19 +183,20 @@ static int state_json(const void *value, char *output, size_t capacity)
     }
     int size = snprintf(output, capacity,
                         "{\"phase\":\"%s\",\"paused\":%s,\"tick\":%lu,\"score\":%lu,"
-                        "\"best\":%lu,\"gates\":%lu,\"airborne\":%s,\"boosting\":%s,\"ramp_air\":%s,\"spinning\":%s,\"spins\":%lu,"
+                        "\"best\":%lu,\"gates\":%lu,\"airborne\":%s,\"boosting\":%s,\"ramp_air\":%s,\"spinning\":%s,\"spins\":%lu,\"jumps\":%lu,"
                         "\"stumbling\":%s,\"skiers\":%d,\"dogs\":%d,"
-                        "\"avalanche\":\"%s\",\"avalanche_y\":%d,\"avalanches\":%lu,\"rescue\":\"%s\",\"buried\":%s,\"tilt\":%s,\"pad\":%s,\"radio\":\"%s\",\"p1\":\"%s\",\"p2\":\"%s\",\"items\":%d,\"speed\":%d,"
+                        "\"avalanche\":\"%s\",\"avalanche_y\":%d,\"avalanches\":%lu,\"rescue\":\"%s\",\"buried\":%s,\"tilt\":%s,\"pad\":%s,\"radio\":\"%s\",\"p1\":\"%s\",\"p2\":\"%s\",\"p1_role\":\"%s\",\"p2_role\":\"%s\",\"items\":%d,\"speed\":%d,"
                         "\"skier_x\":%d,\"skier_y\":%d,\"state_hash\":\"%08lx\"}",
                         phase_name(w->phase), w->paused ? "true" : "false",
                         (unsigned long)w->tick, (unsigned long)w->score, (unsigned long)w->best,
                         (unsigned long)w->gates, w->airborne ? "true" : "false",
                         w->boosting ? "true" : "false", w->ramp_air ? "true" : "false",
-                        w->spinning ? "true" : "false", (unsigned long)w->spins,
+                        w->spinning ? "true" : "false", (unsigned long)w->spins, (unsigned long)w->jumps,
                         w->stumbling ? "true" : "false", skiers, dogs,
                         avalanche_name(w->avalanche), (int)w->avalanche_y, (unsigned long)w->avalanches,
                         rescue_name(w->rescue), w->buried ? "true" : "false", w->tilt_enabled ? "true" : "false",
-                        w->pad_enabled ? "true" : "false", radio_name(w->radio), slot_name(w->slot[0]), slot_name(w->slot[1]), items, (int)w->scroll_speed,
+                        w->pad_enabled ? "true" : "false", radio_name(w->radio), slot_name(w->slot[0]), slot_name(w->slot[1]),
+                        role_name(w->role[0]), role_name(w->role[1]), items, (int)w->scroll_speed,
                         (int)w->skier.x, (int)w->skier.y, (unsigned long)state_hash(value));
     return size < 0 || (size_t)size >= capacity ? -1 : size;
 }

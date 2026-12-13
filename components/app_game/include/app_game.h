@@ -115,6 +115,15 @@ typedef enum {
     APP_GAME_SLOT_RESERVED,       /**< Its joystick went silent; the slot waits for it. */
 } app_game_slot_status_t;
 
+/** Tandem roles a slot holds this tick (bit flags). P1 steers and P2 jumps;
+ * with one of them missing for more than APP_GAME_ROLE_FALLBACK_MS, the other
+ * takes both roles until it is back. */
+enum {
+    APP_GAME_ROLE_STEER = 1U << 0,    /**< The stick steers (once it has moved). */
+    APP_GAME_ROLE_JUMP = 1U << 1,     /**< A jumps, spins off a ramp and leaps off the wave. */
+    APP_GAME_ROLE_FALLBACK_MS = 1000,
+};
+
 /** Latest sample of one slot, already decoded by the caller. */
 typedef struct {
     app_game_slot_status_t status;
@@ -165,6 +174,7 @@ typedef struct {
     bool pad_enabled;           /**< PAD setting: listen for Virtual Joysticks. */
     app_game_radio_t radio;
     app_game_slot_status_t slot[APP_GAME_MAX_PADS];   /**< slot[0] is P1. */
+    uint8_t role[APP_GAME_MAX_PADS];  /**< APP_GAME_ROLE_* flags each slot holds now. */
     app_game_point_t skier;     /**< Feet position; y stays fixed while skiing. */
     int8_t lean;                /**< -1 left, 0 straight, 1 right. */
     app_game_point_t skis;      /**< Flying skis after a crash. */
@@ -186,6 +196,7 @@ typedef struct {
     bool spinning;              /**< A 360 is under way; landing now is a crash. */
     float spin_angle;           /**< Degrees turned so far in the current spin. */
     uint32_t spins;             /**< 360s landed this run. */
+    uint32_t jumps;             /**< JUMP presses acted on this run: jumps, spins, leaps off the wave. */
     bool stumbling;             /**< Tripped over a dog: slower for a moment. */
     app_game_avalanche_t avalanche;
     float avalanche_y;          /**< Screen y of the front's leading edge while it is on screen. */
@@ -207,19 +218,27 @@ void app_game_destroy(app_game_handle_t *handle);
 
 /** Return to the title screen, keeping the best score. NULL is a no-op. */
 void app_game_reset(app_game_handle_t handle);
-/** Change pause state. NULL is a no-op. Pausing freezes the world. */
+/** Change pause state now (Engine pause and resume controls). NULL is a no-op.
+ * Pausing freezes the world. */
 void app_game_set_paused(app_game_handle_t handle, bool paused);
+/** Pause key: pause a run or resume, at the next app_game_update, once per tick
+ * together with START from the joysticks. NULL is a no-op. */
+void app_game_toggle_pause(app_game_handle_t handle);
 /** Report the primary pointer in pixels (clamped to viewport). Presses start a
  * run from the title, toggle tilt, open the pause menu from the HUD button and
  * pick pause-menu entries; otherwise the skier heads for the last touched x.
+ * Toggles act at once; starting, pausing, resuming, quitting and jumping act
+ * at the next app_game_update together with every other input of that tick.
  * NULL handle is a no-op. */
 void app_game_set_pointer(app_game_handle_t handle, int32_t x, int32_t y, bool pressed);
 /** Same as app_game_set_pointer for one of several fingers: `track` is any id
  * that stays stable while the finger is down. The first finger that did not
  * start on a button steers; a press on JUMP jumps and never steers. */
 void app_game_set_touch(app_game_handle_t handle, int32_t track, int32_t x, int32_t y, bool pressed);
-/** JUMP button, joystick A or Space: jump if skiing on the ground, start a 360
- * spin during a ramp jump, or leap off the avalanche during a surf rescue. */
+/** Press JUMP (Space in the simulator), acted on at the next app_game_update:
+ * jump if skiing on the ground, start a 360 spin during a ramp jump, or leap
+ * off the avalanche during a surf rescue. Several JUMP presses in one tick,
+ * from any source, do one thing. */
 void app_game_jump(app_game_handle_t handle);
 /** Report the latest accelerometer sample in g. The grip held when a run starts
  * (or resumes) counts as level. NULL handle is a no-op. */
@@ -227,13 +246,21 @@ void app_game_set_tilt(app_game_handle_t handle, float x_g, float y_g);
 /** Enable or disable tilt steering; the title and pause menus also toggle it. */
 void app_game_set_tilt_enabled(app_game_handle_t handle, bool enabled);
 /** Report what the joystick receiver saw since the previous call, once per
- * tick before app_game_update. While PAD is on and P1 is connected, P1's stick
- * steers (a finger still wins), A starts, resumes or jumps, and START pauses or
- * resumes. NULL handle or inputs is a no-op. */
+ * tick before app_game_update, which resolves the presses together with the
+ * touch presses of that tick, against the phase at the start of the tick:
+ * - START from any slot (or the pause button) pauses or resumes, once per tick;
+ * - A from any slot starts a run or resumes, and then does nothing else;
+ * - otherwise A from the slot holding APP_GAME_ROLE_JUMP jumps, at most once
+ *   per tick even with a touch JUMP in the same tick;
+ * - the stick of the slot holding APP_GAME_ROLE_STEER steers once it has left
+ *   the dead zone, so a joystick used only for buttons never takes steering
+ *   from tilt. A finger still wins.
+ * Without PAD this is a no-op, as is a NULL handle or inputs. */
 void app_game_set_inputs(app_game_handle_t handle, const app_game_inputs_t *inputs);
 /** Turn the PAD setting on or off; the title and pause menus also toggle it. */
 void app_game_set_pad_enabled(app_game_handle_t handle, bool enabled);
-/** Advance one fixed tick unless paused. NULL is a no-op; no rendering. */
+/** Resolve the presses reported since the previous tick, then advance one
+ * fixed tick unless paused. NULL is a no-op; no rendering. */
 void app_game_update(app_game_handle_t handle);
 /** Borrow the world for drawing or inspection; NULL handle returns NULL. */
 const app_game_world_t *app_game_world(app_game_handle_t handle);

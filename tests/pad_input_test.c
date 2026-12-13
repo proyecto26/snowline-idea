@@ -118,6 +118,49 @@ static int test_reconnect_is_not_a_press(void)
     return 0;
 }
 
+/* Two joysticks through the receiver core into the model: P1's A starts,
+ * P2's A jumps, P1's stick steers, and joining closes during the run. */
+static int test_tandem_end_to_end(void)
+{
+    rig_t r = {.now = 1000 * MS};
+    app_game_handle_t g = NULL;
+    const app_game_config_t config = {480, 480, 30, 0x534E4F57U};
+    CHECK(app_game_create(&config, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    app_game_set_pad_enabled(g, true);
+    app_game_set_tilt(g, 0.0f, 0.0f);
+    app_game_inputs_t in;
+#define GAME_TICK() do { \
+        pad_rx_core_set_join_open(&r.core, pad_input_join_open(w), r.now); \
+        in = sample(&r); app_game_set_inputs(g, &in); app_game_update(g); r.now += 33 * MS; \
+    } while (0)
+    GAME_TICK();
+    join(&r, JOY_A);
+    join(&r, JOY_B);
+    GAME_TICK();
+    CHECK(w->phase == APP_GAME_PHASE_MENU);            /* Joining presses don't start. */
+    CHECK(w->slot[0] == APP_GAME_SLOT_CONNECTED && w->slot[1] == APP_GAME_SLOT_CONNECTED);
+    send(&r, JOY_A, 0, 0);
+    send(&r, JOY_B, 0, 0);
+    GAME_TICK();
+    send(&r, JOY_A, 0, PAD_RX_BUTTON_A);
+    send(&r, JOY_B, 0, 0);
+    GAME_TICK();
+    CHECK(w->phase == APP_GAME_PHASE_PLAY && !w->airborne);
+    join(&r, JOY_C);                                   /* Joining is closed during the run. */
+    CHECK(pad_rx_core_player_of(&r.core, JOY_C) == 0);
+    const float x = w->skier.x;
+    for (int i = 0; i < 15; ++i) {
+        send(&r, JOY_A, 32767, 0);
+        send(&r, JOY_B, 0, i == 14 ? PAD_RX_BUTTON_A : 0);
+        GAME_TICK();
+    }
+    CHECK(w->skier.x > x + 40.0f && w->airborne && w->jumps == 1U);
+#undef GAME_TICK
+    app_game_destroy(&g);
+    return 0;
+}
+
 /* Radio states map one to one; joining is open while a card is up. */
 static int test_radio_and_join_window(void)
 {
@@ -145,7 +188,8 @@ static int test_radio_and_join_window(void)
 
 int main(void)
 {
-    if (test_join_and_map() || test_reconnect_is_not_a_press() || test_radio_and_join_window()) {
+    if (test_join_and_map() || test_reconnect_is_not_a_press() || test_tandem_end_to_end() ||
+            test_radio_and_join_window()) {
         return 1;
     }
     printf("ok\n");
