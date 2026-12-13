@@ -137,7 +137,7 @@ The RNG uses a fixed seed, so the same inputs always produce the same run.
 
 ### Vendored joystick receiver
 
-`components/pad_rx/` and `components/app_pad/` are copied unchanged from the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) repository at commit `47b2d37` (proyecto26/virtual-joystick-idea#20), which adds the two-slot receiver. That commit isn't tagged yet; once it is merged the copy moves to tag `v0.2.0`. `pad_rx.sha256` lists the copied files, and `shasum -a 256 -c components/pad_rx/pad_rx.sha256` (also run by `tests/run_tests.py`) fails if any of them is edited here. To update, follow [components/pad_rx/README.md](components/pad_rx/README.md#vendoring).
+`components/pad_rx/` and `components/app_pad/` are copied unchanged from the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) repository at tag [`v0.2.0`](https://github.com/proyecto26/virtual-joystick-idea/releases/tag/v0.2.0), the first release with the two-slot receiver. `pad_rx.sha256` lists the copied files, and `shasum -a 256 -c components/pad_rx/pad_rx.sha256` (also run by `tests/run_tests.py`) fails if any of them is edited here. To update, follow [components/pad_rx/README.md](components/pad_rx/README.md#vendoring).
 
 ---
 
