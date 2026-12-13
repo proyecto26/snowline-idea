@@ -869,6 +869,7 @@ app_game_err_t app_game_create(const app_game_config_t *config, app_game_handle_
     game->config = *config;
     game->dt = 1.0f / (float)config->tick_hz;
     game->world.tilt_enabled = true;
+    game->world.channel = APP_GAME_DEFAULT_CHANNEL;
     app_game_reset(game);
     *ret_handle = game;
     return APP_GAME_OK;
@@ -914,12 +915,14 @@ void app_game_reset(app_game_handle_t game)
     app_game_world_t *w = &game->world;
     const uint32_t best = w->best;
     const bool tilt = w->tilt_enabled, pad = w->pad_enabled;
+    const uint8_t channel = w->channel;
     const app_game_radio_t radio = w->radio;
     app_game_slot_status_t slot[APP_GAME_MAX_PADS];
     memcpy(slot, w->slot, sizeof(slot));
     memset(w, 0, sizeof(*w));
     w->tilt_enabled = tilt;
     w->pad_enabled = pad;
+    w->channel = channel;
     w->radio = radio;
     memcpy(w->slot, slot, sizeof(slot));
     w->phase = APP_GAME_PHASE_MENU;
@@ -949,7 +952,8 @@ static bool inside(int32_t x, int32_t y, int32_t bx, int32_t by, int32_t bw, int
 }
 
 /* Pause menu: Resume re-levels tilt to the current grip, Tilt toggles steering,
- * Quit returns to the title. Every press here is latched so it never steers. */
+ * PAD and CH share a row, Quit returns to the title. Every press here is
+ * latched so it never steers. */
 static void handle_pause_menu(app_game_handle_t game, int32_t x, int32_t y)
 {
     const int32_t bx = APP_GAME_MENU_BUTTON_X, bw = APP_GAME_MENU_BUTTON_W, bh = APP_GAME_MENU_BUTTON_H;
@@ -957,8 +961,10 @@ static void handle_pause_menu(app_game_handle_t game, int32_t x, int32_t y)
         game->presses |= PRESS_RESUME;
     } else if (inside(x, y, bx, APP_GAME_MENU_TILT_Y, bw, bh)) {
         game->world.tilt_enabled = !game->world.tilt_enabled;
-    } else if (inside(x, y, bx, APP_GAME_MENU_PAD_Y, bw, bh)) {
+    } else if (inside(x, y, bx, APP_GAME_MENU_PAD_Y, APP_GAME_MENU_PAD_W, bh)) {
         app_game_set_pad_enabled(game, !game->world.pad_enabled);
+    } else if (inside(x, y, APP_GAME_MENU_CH_X, APP_GAME_MENU_PAD_Y, APP_GAME_MENU_CH_W, bh)) {
+        app_game_next_channel(game);
     } else if (inside(x, y, bx, APP_GAME_MENU_QUIT_Y, bw, bh)) {
         game->presses |= PRESS_QUIT;
     }
@@ -985,6 +991,9 @@ static bool handle_press(app_game_handle_t game, int32_t x, int32_t y)
         } else if (inside(x, y, APP_GAME_PAD_BUTTON_X, APP_GAME_TILT_BUTTON_Y,
                           APP_GAME_TILT_BUTTON_W, APP_GAME_TILT_BUTTON_H)) {
             app_game_set_pad_enabled(game, !w->pad_enabled);
+        } else if (inside(x, y, APP_GAME_CH_BUTTON_X, APP_GAME_TILT_BUTTON_Y,
+                          APP_GAME_CH_BUTTON_W, APP_GAME_TILT_BUTTON_H)) {
+            app_game_next_channel(game);
         } else {
             game->presses |= PRESS_START;
             return false;                /* The starting finger may steer right away. */
@@ -1102,6 +1111,15 @@ void app_game_set_pad_enabled(app_game_handle_t game, bool enabled)
         memset(game->pad, 0, sizeof(game->pad));
     }
     assign_roles(game);
+}
+
+void app_game_next_channel(app_game_handle_t game)
+{
+    if (!game) {
+        return;
+    }
+    const uint8_t ch = game->world.channel;
+    game->world.channel = ch == 1U ? 6U : (ch == 6U ? 11U : 1U);
 }
 
 void app_game_set_inputs(app_game_handle_t game, const app_game_inputs_t *inputs)

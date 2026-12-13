@@ -44,6 +44,9 @@ REPLAYS = [
     ("avalanche_outrun", 2000, None, {"phase": "play", "score": 145, "avalanches": 1, "state_hash": "f97f5396"}),
     ("avalanche_rescue", 2000, None, {"phase": "play", "score": 145, "avalanches": 1, "state_hash": "45d5328a"}),
     ("avalanche_buried", 1800, None, {"phase": "over", "buried": True, "best": 80, "state_hash": "36263cda"}),
+    # CH cycles 1, 6, 11 on the title card and 11, 1 in the pause menu, and is kept after quitting.
+    ("channel_button", 100, None, {"phase": "menu", "pad": True, "tilt": True, "channel": 6,
+                                   "state_hash": "8d59dc12"}),
     # One joystick: joins with A, A starts, the stick steers, A jumps, START pauses.
     ("joystick_solo", 95, "solo.txt", {"phase": "play", "paused": True, "p1": "connected", "p2": "empty",
                                        "skier_x": 464, "state_hash": "93469bd4"}),

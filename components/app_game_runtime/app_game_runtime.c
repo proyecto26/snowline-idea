@@ -12,6 +12,7 @@
 
 typedef struct {
     app_game_handle_t game;
+    uint8_t channel;        /* Last CH setting handed to the receiver; 0 before the first. */
 } host_state_t;
 
 static int initialize(void *value, const char *asset_root)
@@ -64,14 +65,20 @@ static void input(void *value, const raylib_lite_game_input_v1_t *event)
     }
 }
 
-/* Follow the PAD setting, open joining while a card is up, and pass both
- * slots to the model before each tick. The receiver is read every tick, also
- * while paused, so START or A can resume. */
-static void sync_pads(app_game_handle_t game)
+/* Follow the PAD and CH settings, open joining while a card is up, and pass
+ * both slots to the model before each tick. The channel is handed over only
+ * when it changes. The receiver is read every tick, also while paused, so
+ * START or A can resume. */
+static void sync_pads(host_state_t *state)
 {
+    app_game_handle_t game = state->game;
     const app_game_world_t *world = app_game_world(game);
     if (!world) {
         return;
+    }
+    if (world->channel != state->channel) {
+        pad_rx_set_channel(world->channel);
+        state->channel = world->channel;
     }
     pad_rx_set_enabled(world->pad_enabled);
     pad_rx_set_join_open(world->pad_enabled && pad_input_join_open(world));
@@ -85,7 +92,7 @@ static void sync_pads(app_game_handle_t game)
 static void update(void *value)
 {
     host_state_t *state = value;
-    sync_pads(state->game);
+    sync_pads(state);
     app_game_update(state->game);
 }
 
@@ -185,7 +192,7 @@ static int state_json(const void *value, char *output, size_t capacity)
                         "{\"phase\":\"%s\",\"paused\":%s,\"tick\":%lu,\"score\":%lu,"
                         "\"best\":%lu,\"gates\":%lu,\"airborne\":%s,\"boosting\":%s,\"ramp_air\":%s,\"spinning\":%s,\"spins\":%lu,\"jumps\":%lu,"
                         "\"stumbling\":%s,\"skiers\":%d,\"dogs\":%d,"
-                        "\"avalanche\":\"%s\",\"avalanche_y\":%d,\"avalanches\":%lu,\"rescue\":\"%s\",\"buried\":%s,\"tilt\":%s,\"pad\":%s,\"radio\":\"%s\",\"p1\":\"%s\",\"p2\":\"%s\",\"p1_role\":\"%s\",\"p2_role\":\"%s\",\"items\":%d,\"speed\":%d,"
+                        "\"avalanche\":\"%s\",\"avalanche_y\":%d,\"avalanches\":%lu,\"rescue\":\"%s\",\"buried\":%s,\"tilt\":%s,\"pad\":%s,\"channel\":%u,\"radio\":\"%s\",\"p1\":\"%s\",\"p2\":\"%s\",\"p1_role\":\"%s\",\"p2_role\":\"%s\",\"items\":%d,\"speed\":%d,"
                         "\"skier_x\":%d,\"skier_y\":%d,\"state_hash\":\"%08lx\"}",
                         phase_name(w->phase), w->paused ? "true" : "false",
                         (unsigned long)w->tick, (unsigned long)w->score, (unsigned long)w->best,
@@ -195,7 +202,7 @@ static int state_json(const void *value, char *output, size_t capacity)
                         w->stumbling ? "true" : "false", skiers, dogs,
                         avalanche_name(w->avalanche), (int)w->avalanche_y, (unsigned long)w->avalanches,
                         rescue_name(w->rescue), w->buried ? "true" : "false", w->tilt_enabled ? "true" : "false",
-                        w->pad_enabled ? "true" : "false", radio_name(w->radio), slot_name(w->slot[0]), slot_name(w->slot[1]),
+                        w->pad_enabled ? "true" : "false", (unsigned)w->channel, radio_name(w->radio), slot_name(w->slot[0]), slot_name(w->slot[1]),
                         role_name(w->role[0]), role_name(w->role[1]), items, (int)w->scroll_speed,
                         (int)w->skier.x, (int)w->skier.y, (unsigned long)state_hash(value));
     return size < 0 || (size_t)size >= capacity ? -1 : size;
